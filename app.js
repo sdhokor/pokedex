@@ -296,7 +296,7 @@ const Storage = {
   snapshot: function(){
     const o = {};
     Storage.keys().forEach(function(k){
-      if(k.indexOf('pk.pin.') === 0) return;   /* PIN 해시·salt는 백업/동기화에서 제외 */
+      if(k.indexOf('pk.pin.') === 0) return;   /* 구 PIN 잠금 잔여 키(pk.pin.*)는 백업/동기화에서 제외 (v10부터 Google 로그인) */
       o[k] = localStorage.getItem(k);
     });
     return o;
@@ -463,6 +463,169 @@ function toggleDexBit(id, bit){
   else { delete dexManual[id]; lsDel('pk.d.' + id); }
 }
 
+/* ───────── v10: 포획 축하 애니메이션 (순수 CSS/Canvas · 외부 라이브러리 없음) ─────────
+   · 포획 체크: 클릭 지점에서 미니 콘페티/별빛 파티클 버스트(12~18개) + 몬스터볼 pop/shake + 테두리 글로우 펄스
+   · 이로치 체크: 골드 별(✦) 위주로 조금 더 화려하게
+   · 세대/버전 도감 100% · 묶음 클리어 마일스톤: 화면 위에서 떨어지는 풀 콘페티 샤워(캔버스 1장 재사용, ~1.7초)
+   · prefers-reduced-motion: reduce 면 모두 생략, 동시 파티클 상한(120)으로 연타에도 렉·누수 없음 */
+const FX = (function(){
+  const MIN_BURST = 12, MAX_BURST = 18, MAX_LIVE = 120, SHOWER_MS = 1700, MAX_SHOWER = 110;
+  const GOLD = '#F2D08A', WHITE = '#FFFFFF';
+  let layer = null, live = 0;
+  let canvas = null, cctx = null, raf = 0;
+  function reduce(){ return !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches); }
+  function ensureLayer(){
+    if(layer && layer.isConnected) return layer;
+    layer = $('#fxLayer');
+    if(!layer){ layer = document.createElement('div'); layer.id = 'fxLayer'; layer.setAttribute('aria-hidden', 'true'); document.body.appendChild(layer); }
+    return layer;
+  }
+  function ensureCanvas(){
+    if(canvas && canvas.isConnected) return canvas;
+    canvas = $('#fxShower');
+    if(!canvas){ canvas = document.createElement('canvas'); canvas.id = 'fxShower'; canvas.setAttribute('aria-hidden', 'true'); document.body.appendChild(canvas); }
+    cctx = canvas.getContext('2d');
+    return canvas;
+  }
+  function paletteOf(colors, shiny){
+    const out = [];
+    (colors || []).forEach(function(c){ if(c) out.push(c); });
+    if(shiny) out.push(GOLD, GOLD, '#FFE9B8', WHITE, '#FFD36E');
+    else out.push(GOLD, WHITE);
+    return out;
+  }
+  function burst(x, y, opts){
+    opts = opts || {};
+    if(reduce()) return 0;
+    const shiny = !!opts.shiny;
+    const want = Math.max(MIN_BURST, Math.min(MAX_BURST, Math.floor(opts.count || (shiny ? 18 : 14))));
+    if(live >= MAX_LIVE) return 0;
+    const L = ensureLayer();
+    const pal = paletteOf(opts.colors, shiny);
+    const made = Math.min(want, MAX_LIVE - live);
+    for(let i = 0; i < made; i++){
+      const a = (Math.PI * 2 * i / made) + (Math.random() - 0.5) * 0.5;
+      const dist = 34 + Math.random() * (shiny ? 64 : 48);
+      const dx = Math.cos(a) * dist, dy = Math.sin(a) * dist - 14 - Math.random() * 18;
+      const dur = Math.round(650 + Math.random() * 190);
+      const col = pal[Math.floor(Math.random() * pal.length)];
+      const el = document.createElement('span');
+      el.className = 'fx-p' + (shiny ? ' star' : (i % 3 === 0 ? ' dot' : ''));
+      el.style.left = x + 'px'; el.style.top = y + 'px';
+      el.style.setProperty('--dx', dx.toFixed(1) + 'px');
+      el.style.setProperty('--dy', dy.toFixed(1) + 'px');
+      el.style.setProperty('--rot', Math.round((Math.random() - 0.5) * 540) + 'deg');
+      el.style.setProperty('--col', col);
+      el.style.setProperty('--dur', dur + 'ms');
+      if(shiny){ el.textContent = '✦'; el.style.color = col; el.style.fontSize = (9 + Math.random() * 8).toFixed(1) + 'px'; }
+      L.appendChild(el);
+      live++;
+      setTimeout(function(){ if(el.parentNode) el.parentNode.removeChild(el); live = Math.max(0, live - 1); }, dur + 60);
+    }
+    return made;
+  }
+  function pulse(el, shiny){
+    if(!el || !el.classList || reduce()) return;
+    el.classList.remove('fx-catch', 'fx-shiny');
+    void el.offsetWidth;
+    el.classList.add('fx-catch'); if(shiny) el.classList.add('fx-shiny');
+    clearTimeout(el.__fxT);
+    el.__fxT = setTimeout(function(){ el.classList.remove('fx-catch', 'fx-shiny'); }, 820);
+  }
+  /* 포획 체크 하나 — el: 글로우가 걸릴 카드/행/컨테이너, e: 클릭 이벤트(좌표), colors: 타입 색 */
+  function catchCheck(el, e, colors, shiny){
+    if(reduce()) return;
+    pulse(el, shiny);
+    let x, y;
+    if(e && typeof e.clientX === 'number' && (e.clientX || e.clientY)){ x = e.clientX; y = e.clientY; }
+    else {
+      const r = el && el.getBoundingClientRect ? el.getBoundingClientRect() : null;
+      x = r ? r.left + r.width / 2 : (window.innerWidth || 390) / 2;
+      y = r ? r.top + r.height / 2 : (window.innerHeight || 844) / 2;
+    }
+    burst(x, y, { colors: colors, shiny: shiny });
+  }
+  function drawStar(c, r){
+    c.beginPath();
+    for(let i = 0; i < 8; i++){
+      const rr = (i % 2 === 0) ? r : r * 0.38;
+      const a = i * Math.PI / 4;
+      if(i === 0) c.moveTo(Math.cos(a) * rr, Math.sin(a) * rr); else c.lineTo(Math.cos(a) * rr, Math.sin(a) * rr);
+    }
+    c.closePath(); c.fill();
+  }
+  function shower(opts){
+    opts = opts || {};
+    if(reduce()) return false;
+    const c = ensureCanvas(); if(!cctx) return false;
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    const W = window.innerWidth || 390, H = window.innerHeight || 844;
+    c.width = Math.round(W * dpr); c.height = Math.round(H * dpr);
+    c.style.display = 'block';
+    cctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const pal = paletteOf(opts.colors, true).concat(['#E05A47', '#6FD378', '#7AB2FF', '#F6C453']);
+    const N = Math.min(MAX_SHOWER, Math.floor(opts.count || 90));
+    const parts = [];
+    for(let i = 0; i < N; i++){
+      parts.push({
+        x: Math.random() * W, y: -24 - Math.random() * H * 0.7,
+        w: 5 + Math.random() * 5, h: 8 + Math.random() * 7,
+        vx: (Math.random() - .5) * 1.1, vy: 2.0 + Math.random() * 3.4,
+        rot: Math.random() * Math.PI * 2, vr: (Math.random() - .5) * .3,
+        col: pal[Math.floor(Math.random() * pal.length)],
+        star: Math.random() < .28, sway: Math.random() * Math.PI * 2
+      });
+    }
+    const dur = opts.duration || SHOWER_MS;
+    const t0 = performance.now();
+    cancelAnimationFrame(raf);
+    function tick(now){
+      const t = now - t0;
+      cctx.clearRect(0, 0, W, H);
+      cctx.globalAlpha = t > dur - 380 ? Math.max(0, (dur - t) / 380) : 1;
+      for(let i = 0; i < parts.length; i++){
+        const p = parts[i];
+        p.x += p.vx + Math.sin(t / 230 + p.sway) * .6;
+        p.y += p.vy; p.vy += .045; p.rot += p.vr;
+        if(p.y > H + 26) continue;
+        cctx.save(); cctx.translate(p.x, p.y); cctx.rotate(p.rot); cctx.fillStyle = p.col;
+        if(p.star) drawStar(cctx, p.w * 0.95); else cctx.fillRect(-p.w / 2, -p.h / 2, p.w, p.h);
+        cctx.restore();
+      }
+      if(t < dur){ raf = requestAnimationFrame(tick); }
+      else { cctx.clearRect(0, 0, W, H); cctx.globalAlpha = 1; c.style.display = 'none'; raf = 0; }
+    }
+    raf = requestAnimationFrame(tick);
+    return true;
+  }
+  function active(){
+    return { particles: live, shower: !!(canvas && canvas.style.display === 'block'), reduced: reduce() };
+  }
+  return { catchCheck: catchCheck, burst: burst, shower: shower, pulse: pulse, active: active };
+})();
+
+/* ───────── v10: 세대/버전 도감 100% · 묶음 클리어 마일스톤 ───────── */
+function milestoneSnapshot(){
+  const m = { gen:{}, sheet:{}, group:{} };
+  for(let g = 1; g <= 9; g++) m.gen[g] = derived.genTot[g] > 0 && derived.genC[g] >= derived.genTot[g];
+  GCODES.forEach(function(code){ const meta = META_BY[code]; const dg = derived.gc[code]; m.sheet[code] = !!(meta && dg && meta.n && dg.c >= meta.n); });
+  VGROUPS.forEach(function(gr){ if(gr.kind !== 'soon') m.group[gr.id] = groupCleared(gr); });
+  return m;
+}
+function celebrateMilestones(before){
+  if(!before) return false;
+  const after = milestoneSnapshot();
+  const hits = [];
+  for(let g = 1; g <= 9; g++) if(after.gen[g] && !before.gen[g]) hits.push(g + '세대 전국도감 100% 달성!');
+  GCODES.forEach(function(code){ if(after.sheet[code] && !before.sheet[code]) hits.push(versionName(code) + ' 도감 100% 달성!'); });
+  VGROUPS.forEach(function(gr){ if(after.group[gr.id] && !before.group[gr.id]) hits.push(gr.label + ' 클리어!'); });
+  if(!hits.length) return false;
+  FX.shower();
+  toast('🎉 ' + hits[0] + (hits.length > 1 ? ' (+' + (hits.length - 1) + '개)' : ''), 3400);
+  return true;
+}
+function dexTypeColors(id){ const d = DEXA[id]; return d ? [TCOL[d.t1], d.t2 ? TCOL[d.t2] : null] : []; }
+
 function addToParty(code, id){
   if(!hofState[code] || !DEXA[id]) return false;
   if(inPlay(code, id)){ toast(DEXA[id].ko + '은(는) 이미 플레이 멤버에 있어요'); return false; }
@@ -480,7 +643,7 @@ function addToParty(code, id){
 function defaultUi(){
   return {
     tab:'home', game:'R', hmGame:'HG', rec:'classic', homeRec:'',
-    dex:{q:'', gen:'', type:'', uncaught:false, shiny:false, regional:false, view:'grid', sort:'num'},
+    dex:{q:'', gen:'', type:'', uncaught:false, regional:false, view:'grid', sort:'num'},
     ver:{q:'', kind:'', uncaught:false, shiny:false},
     hm:{q:'', moves:[]},
     check:{sub:'bank', mg:'all', evf:'all'}
@@ -498,6 +661,7 @@ function loadUi(){
       if(typeof s.rec === 'string') def.rec = s.rec;
       if(typeof s.homeRec === 'string') def.homeRec = s.homeRec;
       def.dex = Object.assign(def.dex, s.dex || {});
+      if('shiny' in def.dex) delete def.dex.shiny;   /* v10: 이로치만 필터 제거 */
       if(def.dex.view !== 'list' && def.dex.view !== 'grid') def.dex.view = 'grid';
       if(['num', 'name', 'uncaught'].indexOf(def.dex.sort) < 0) def.dex.sort = 'num';
       def.ver = Object.assign(def.ver, s.ver || {});
@@ -833,7 +997,6 @@ function dexHTML(){
       '<select class="sel" data-sel="dex-type" aria-label="타입">' + types + '</select>' +
       '<select class="sel" data-sel="dex-sort" aria-label="정렬">' + sorts + '</select>' +
       '<button type="button" class="tgl-chip ' + (u.uncaught ? 'on' : '') + '" data-act="dex-uncaught" aria-pressed="' + (!!u.uncaught) + '">미포획만</button>' +
-      '<button type="button" class="tgl-chip gold ' + (u.shiny ? 'on' : '') + '" data-act="dex-shiny" aria-pressed="' + (!!u.shiny) + '">✦ 이로치만</button>' +
       '<button type="button" class="tgl-chip reg ' + (u.regional ? 'on' : '') + '" data-act="dex-regional" aria-pressed="' + (!!u.regional) + '">리전폼</button>' +
     '</div>' +
   '</div>' +
@@ -856,7 +1019,6 @@ function filterDex(){
     if(u.gen !== '' && d.gen !== +u.gen) continue;
     if(u.type && d.t1 !== u.type && d.t2 !== u.type) continue;
     if(u.uncaught && dexCaught(id)) continue;
-    if(u.shiny && !dexShiny(id)) continue;
     if(u.regional && !REG_BY_ID[id]) continue;
     if(q){
       if(num !== null){ if(d.id !== num) continue; }
@@ -870,7 +1032,7 @@ function filterDex(){
 }
 function dexCardHTML(d){
   const c = dexCaught(d.id), s = dexShiny(d.id);
-  const showShiny = s && ui.dex.shiny;
+  const showShiny = s;   /* v10: 이로치로 등록한 종은 이로치 스프라이트로 (필터 없이 항상) */
   const rfs = REG_BY_ID[d.id];
   const regDot = rfs ? '<span class="reg-dot" title="리전폼 ' + rfs.length + '종">리전</span>' : '';
   return '<div class="dexcard' + (c ? ' caught' : ' uncaught') + (s ? ' shinyc' : '') + '" data-id="' + d.id + '">' +
@@ -887,7 +1049,7 @@ function dexCardHTML(d){
 /* 리스트 뷰 — 한 줄에 스프라이트·번호·이름·타입 배지·몬스터볼 */
 function dexRowHTML(d){
   const c = dexCaught(d.id), s = dexShiny(d.id);
-  const showShiny = s && ui.dex.shiny;
+  const showShiny = s;   /* v10: 이로치로 등록한 종은 이로치 스프라이트로 (필터 없이 항상) */
   const rfs = REG_BY_ID[d.id];
   const regDot = rfs ? '<span class="reg-dot" title="리전폼 ' + rfs.length + '종">리전</span>' : '';
   return '<div class="dexrow' + (c ? ' caught' : ' uncaught') + (s ? ' shinyc' : '') + '" data-id="' + d.id + '">' +
@@ -1876,7 +2038,7 @@ function renderBackup(){
     '클라우드 동기화: ' + (syncStatusText()) + '<br>' +
     '<span class="small muted">배포: GitHub Pages ' + esc((window.PK_CONFIG && window.PK_CONFIG.pagesUrl) || 'https://sdhokor.github.io/pokedex/') + ' (' + esc((window.PK_CONFIG && window.PK_CONFIG.repo) || 'sdhokor/pokedex') + ') · 동기화 어댑터는 sync.js 참고</span>' +
   '</div></div>' +
-  '<div class="bk-sec"><h4>잠금 · PIN</h4>' + pinSettingsHTML() + '</div>' +
+  '<div class="bk-sec"><h4>로그인 · 보호</h4>' + googleSettingsHTML() + '</div>' +
   '<div class="bk-sec"><h4>데이터 · 출처</h4><div class="small muted" style="line-height:1.6">' +
     '· 원본: pokemon project.xlsm (Google Drive 정본 · 2026-08-17 수정)의 대시보드·명예의 전당·전국도감 1,025·18게임 시트 전체를 옮겼어요. 원본 엑셀은 건드리지 않음.<br>' +
     '· 스프라이트: PokeAPI/sprites (pokemon/{id}.png · shiny/{id}.png) 1,025 × 2 = 2,050장(96×96)을 세대별 WebP 아틀라스 18장으로 묶음. pkmnquiz.com도 같은 PokeAPI/pokesprite 계열 스프라이트를 쓰는 것을 확인. 1~7세대(1~905)는 96×96 도트, 8·9세대 일부(906~1025)는 PokeAPI가 제공하는 96×96 렌더.<br>' +
@@ -1992,8 +2154,8 @@ function refreshModalIfOpen(){
 
 /* ───────── 이벤트 ───────── */
 document.addEventListener('click', function(e){
-  const pkBtn = (e.target && e.target.closest) ? e.target.closest('#lockRoot [data-pk]') : null;
-  if(pkBtn){ PinGate.press(pkBtn.dataset.pk); return; }
+  const ggBtn = (e.target && e.target.closest) ? e.target.closest('#lockRoot [data-gg]') : null;
+  if(ggBtn){ GoogleGate.action(ggBtn.dataset.gg); return; }
   if(e.target && e.target.closest && e.target.closest('input,select,textarea,label')) return;
   const t = e.target.closest ? e.target.closest('[data-act]') : null;
   if(!t) return;
@@ -2050,7 +2212,6 @@ document.addEventListener('click', function(e){
       return;
     }
     case 'dex-uncaught': ui.dex.uncaught = !ui.dex.uncaught; saveUi(); renderApp(); return;
-    case 'dex-shiny': ui.dex.shiny = !ui.dex.shiny; saveUi(); renderApp(); return;
     case 'dex-regional': ui.dex.regional = !ui.dex.regional; saveUi(); renderApp(); return;
     case 'reg-caught': {
       const rk = t.dataset.key; if(!rk) return;
@@ -2059,6 +2220,7 @@ document.addEventListener('click', function(e){
       setRegCaught(rk, on);
       t.classList.toggle('on', on); t.setAttribute('aria-pressed', on); t.innerHTML = pokeballSvg(on, 20);
       const rcard = t.closest('.reg-card'); if(rcard) rcard.classList.toggle('caught', on);
+      if(on) FX.catchCheck(rcard || t, e, rf ? [TCOL[rf.t1], rf.t2 ? TCOL[rf.t2] : null] : [], false);
       toastUndo(((rf ? DEXA[rf.id].ko + ' ' + rf.form : rk) + (on ? ' 포획됨' : ' 포획 해제됨')), function(){
         setRegCaught(rk, before);
         refreshModalIfOpen();
@@ -2076,14 +2238,20 @@ document.addEventListener('click', function(e){
     }
     case 'dex-quick-caught': {
       const id = +t.dataset.id; const before = dexCaught(id);
+      const msBefore = milestoneSnapshot();
       toggleDexBit(id, 1); recompute();
       const nowCaught = dexCaught(id);
       updateHeader();
       refreshDexAfterToggle(id);
+      if(nowCaught){
+        const cardEl = document.querySelector('#dexList [data-id="' + id + '"]') || t.closest('.dexcard, .dexrow') || t;
+        FX.catchCheck(cardEl, e, dexTypeColors(id), false);
+      }
       toastUndo('#' + pad4(id) + ' ' + DEXA[id].ko + (nowCaught ? ' 포획됨' : ' 포획 해제됨'), function(){
         if(dexCaught(id) === before) return;
         toggleDexBit(id, 1); recompute(); updateHeader(); refreshDexAfterToggle(id);
       });
+      if(nowCaught) celebrateMilestones(msBefore);
       return;
     }
     case 'dex-open': openDexModal(+t.dataset.id); return;
@@ -2106,19 +2274,29 @@ document.addEventListener('click', function(e){
     case 'modal-shiny': if(modalCtx){ modalCtx.shiny = !modalCtx.shiny; refreshModalIfOpen(); } return;
     case 'dex-caught': {
       const id = +t.dataset.id; const before = dexCaught(id);
+      const msBefore = milestoneSnapshot();
       toggleDexBit(id, 1); recompute();
       const nowC = dexCaught(id);
       updateHeader(); refreshDexAfterToggle(id); refreshModalIfOpen();
+      if(nowC){
+        const col = document.querySelector('#modalRoot .spr-col:not(.shiny)') || t;
+        FX.catchCheck(col, e, dexTypeColors(id), false);
+      }
       toastUndo('#' + pad4(id) + ' ' + DEXA[id].ko + (nowC ? ' 포획됨' : ' 포획 해제됨'), function(){
         if(dexCaught(id) === before) return;
         toggleDexBit(id, 1); recompute(); updateHeader(); refreshDexAfterToggle(id); refreshModalIfOpen();
       });
+      if(nowC) celebrateMilestones(msBefore);
       return;
     }
     case 'dex-shiny-t': {
       const id = +t.dataset.id; const before = dexShiny(id);
       if(before && !(dexManual[id] & 2) && derived.anyShiny[id]){ toast('게임 이로치 체크에서 포획됨'); return; }
       toggleDexBit(id, 2); recompute(); updateHeader(); renderApp(); refreshModalIfOpen();
+      if(dexShiny(id)){
+        const col = document.querySelector('#modalRoot .spr-col.shiny') || t;
+        FX.catchCheck(col, e, null, true);
+      }
       toastUndo('#' + pad4(id) + ' ' + DEXA[id].ko + ' 이로치 ' + (dexShiny(id) ? '포획됨' : '포획 해제됨'), function(){
         if(dexShiny(id) === before) return;
         toggleDexBit(id, 2); recompute(); updateHeader(); renderApp(); refreshModalIfOpen();
@@ -2156,6 +2334,7 @@ document.addEventListener('click', function(e){
     case 'g-caught': {
       const code = sheetOf(t.dataset.g) || t.dataset.g, i = +t.dataset.i;
       const before = !!(gameState[code][i] & 1); const on = !before;
+      const msBefore = milestoneSnapshot();
       setGameBit(code, i, 1, on); recompute();
       const rowEl = t.closest('.vrow');
       if(rowEl){
@@ -2166,6 +2345,10 @@ document.addEventListener('click', function(e){
       }
       updateHeader();
       if(ui.ver.uncaught && on) updateVerList(); else updateVerCount();
+      if(on){
+        const fresh = document.querySelector('#verList .vrow[data-row-i="' + i + '"]') || rowEl || t;
+        FX.catchCheck(fresh, e, dexTypeColors(ROWS[code][i].nat), false);
+      }
       const nm = DEXA[ROWS[code][i].nat].ko;
       toastUndo(nm + (on ? ' 포획됨' : ' 포획 해제됨'), function(){
         if(!!(gameState[code][i] & 1) !== before){ setGameBit(code, i, 1, before); recompute(); }
@@ -2173,6 +2356,7 @@ document.addEventListener('click', function(e){
         if(ui.tab === 'ver') updateVerList(); else updateVerCount();
         if(modalCtx && modalCtx.type === 'row') refreshModalIfOpen();
       });
+      if(on) celebrateMilestones(msBefore);
       return;
     }
     case 'g-shiny': {
@@ -2186,6 +2370,10 @@ document.addEventListener('click', function(e){
       }
       updateHeader();
       if(ui.ver.shiny && !on) updateVerList(); else updateVerCount();
+      if(on){
+        const fresh = document.querySelector('#verList .vrow[data-row-i="' + i + '"]') || rowEl || t;
+        FX.catchCheck(fresh, e, null, true);
+      }
       const nm = DEXA[ROWS[code][i].nat].ko;
       toastUndo(nm + ' 이로치 ' + (on ? '포획됨' : '포획 해제됨'), function(){
         if(!!(gameState[code][i] & 2) !== before){ setGameBit(code, i, 2, before); recompute(); }
@@ -2200,6 +2388,7 @@ document.addEventListener('click', function(e){
       const targetRow = ROW_BY_NAT[code] && ROW_BY_NAT[code].get(nextNat);
       if(!targetRow) return;
       const tgtBefore = !!(gameState[code][targetRow.i] & 1);
+      const msBefore = milestoneSnapshot();
       setGameBit(code, targetRow.i, 1, true); recompute();
       const tgtEl = document.querySelector('.vrow[data-row-i="' + targetRow.i + '"]');
       if(tgtEl){
@@ -2209,16 +2398,22 @@ document.addEventListener('click', function(e){
         if(btn){ btn.classList.add('on'); btn.setAttribute('aria-pressed', 'true'); btn.innerHTML = pokeballSvg(true, 22); }
       }
       updateHeader(); updateVerCount();
+      if(!tgtBefore){
+        const fresh = document.querySelector('#verList .vrow[data-row-i="' + targetRow.i + '"]') || tgtEl || t;
+        FX.catchCheck(fresh, e, dexTypeColors(nextNat), false);
+      }
       const curNat = ROWS[code][i].nat;
       toastUndo(DEXA[curNat].ko + ' → ' + DEXA[nextNat].ko + ' 진화 포획됨', function(){
         if(!!(gameState[code][targetRow.i] & 1) !== tgtBefore){ setGameBit(code, targetRow.i, 1, tgtBefore); recompute(); }
         updateHeader(); if(ui.tab === 'ver') updateVerList(); else updateVerCount();
       });
+      if(!tgtBefore) celebrateMilestones(msBefore);
       return;
     }
     case 'row-caught': {
       const code = sheetOf(t.dataset.g) || t.dataset.g, i = +t.dataset.i;
       const before = !!(gameState[code][i] & 1); const on = !before;
+      const msBefore = milestoneSnapshot();
       setGameBit(code, i, 1, on); recompute();
       const rowEl = document.querySelector('.vrow[data-row-i="' + i + '"]');
       if(rowEl){
@@ -2228,6 +2423,10 @@ document.addEventListener('click', function(e){
         if(btn){ btn.classList.toggle('on', on); btn.setAttribute('aria-pressed', on); btn.innerHTML = pokeballSvg(on, 22); }
       }
       updateHeader(); updateVerCount(); refreshModalIfOpen();
+      if(on){
+        const col = document.querySelector('#modalRoot .spr-col:not(.shiny)') || t;
+        FX.catchCheck(col, e, dexTypeColors(ROWS[code][i].nat), false);
+      }
       const nm = DEXA[ROWS[code][i].nat].ko;
       toastUndo(nm + (on ? ' 포획됨' : ' 포획 해제됨'), function(){
         if(!!(gameState[code][i] & 1) !== before){ setGameBit(code, i, 1, before); recompute(); }
@@ -2235,11 +2434,19 @@ document.addEventListener('click', function(e){
         if(ui.tab === 'ver') updateVerList(); else updateVerCount();
         refreshModalIfOpen();
       });
+      if(on) celebrateMilestones(msBefore);
       return;
     }
     case 'row-shiny': {
       const code = sheetOf(t.dataset.g) || t.dataset.g, i = +t.dataset.i; const on = !(gameState[code][i] & 2);
-      setGameBit(code, i, 2, on); renderApp(); refreshModalIfOpen(); return;
+      const msBefore = milestoneSnapshot();
+      setGameBit(code, i, 2, on); renderApp(); refreshModalIfOpen();
+      if(on){
+        const col = document.querySelector('#modalRoot .spr-col.shiny') || t;
+        FX.catchCheck(col, e, null, true);
+      }
+      if(on) celebrateMilestones(msBefore);
+      return;
     }
     case 'add-party': {
       if(addToParty(t.dataset.g, +t.dataset.id)){ renderApp(); refreshModalIfOpen(); }
@@ -2274,7 +2481,18 @@ document.addEventListener('click', function(e){
       saveHof(code); closeModal(); renderApp();
       toast(DEXA[id].ko + ' → ' + versionName(code) + ' 플레이 멤버 ' + (slot + 1) + '번'); return;
     }
-    case 'hof-clear': hofState[ui.game].clear = !hofState[ui.game].clear; saveHof(ui.game); renderApp(); return;
+    case 'hof-clear': {
+      const wasClear = hofState[ui.game].clear;
+      const grpBefore = milestoneSnapshot().group;
+      hofState[ui.game].clear = !wasClear; saveHof(ui.game); renderApp();
+      if(!wasClear){
+        const grpAfter = milestoneSnapshot().group;
+        const doneGr = VGROUPS.filter(function(gr){ return gr.kind !== 'soon' && grpAfter[gr.id] && !grpBefore[gr.id]; });
+        FX.shower();
+        toast('🎉 ' + versionName(ui.game) + ' 클리어!' + (doneGr.length ? ' ' + doneGr[0].label + ' 묶음 완료' : ''), 3400);
+      }
+      return;
+    }
     case 'hof-reset': {
       lsDel('pk.hof.' + ui.game);
       hofState[ui.game] = loadHof(ui.game);   /* 초기 시드 복원 + userParty=false → 오늘 추천 멤버로만 노출 */
@@ -2311,10 +2529,8 @@ document.addEventListener('click', function(e){
       if(kind === 'bk' && set.has(id) && id === 'bk_01') toast('1순위 체크 ✓');
       return;
     }
-    case 'pin-lock-now': closeModal(); PinGate.lockNow(); return;
-    case 'pin-change': closeModal(); PinGate.startChange(); return;
-    case 'pin-remove': closeModal(); PinGate.startRemove(); return;
-    case 'pin-setup': closeModal(); PinGate.startSetup(); return;
+    case 'google-logout': closeModal(); GoogleGate.signOut(); return;
+    case 'google-login': closeModal(); GoogleGate.api().open(); return;
     case 'export-json': exportJson(); return;
     case 'import-cancel': pendingImport = null; renderBackup(); return;
     case 'import-apply': {
@@ -2349,10 +2565,9 @@ document.addEventListener('input', function(e){
 });
 
 document.addEventListener('keydown', function(e){
-  if(PinGate.isOpen()){
-    if(/^[0-9]$/.test(e.key)){ e.preventDefault(); PinGate.press(e.key); return; }
-    if(e.key === 'Backspace'){ e.preventDefault(); PinGate.press('del'); return; }
-    if(e.key === 'Enter'){ e.preventDefault(); PinGate.press('ok'); return; }
+  if(GoogleGate.isOpen()){
+    if(e.key === 'Tab') return;   /* 게이트 화면 안에서 포커스 이동만 허용 */
+    if(e.key === 'Escape') e.preventDefault();
     return;
   }
   if(e.key === 'Escape'){ closeModal(); return; }
@@ -2365,146 +2580,102 @@ document.addEventListener('keydown', function(e){
   }
 });
 
-/* ───────── PIN 잠금 (v9) ─────────
-   · 첫 접속: PIN 설정(4~6자리, 2회 확인) → 랜덤 salt + SHA-256 해시만 localStorage에 저장(평문 저장 없음)
-   · 이미 PIN이 있으면 앱 진입 시 키패드 잠금 화면 → 정답이면 sessionStorage pk.pin.unlocked 로 해제(탭 닫으면 다시 잠금)
-   · pk.pin.* 키는 백업(Storage.snapshot)·가져오기(Storage.validKey)·동기화 어댑터에서 제외된다 */
-const PinGate = (function(){
-  const K = { hash:'pk.pin.hash', salt:'pk.pin.salt', len:'pk.pin.len', off:'pk.pin.off', sess:'pk.pin.unlocked' };
-  const MAX_TRY = 5, COOLDOWN_MS = 30000;
-  let st = null;            // { mode, step, buf, first, msg, err, busy, shake }
-  let fails = 0, until = 0, timer = null, reopenAfter = false;
+/* ───────── Google 로그인 게이트 (v10) ─────────
+   · 웹 버전(sdhokor.github.io)에서만 켜진다. 피클 미니앱·로컬(file://·localhost)에서는 바로 열리고 ⚙ 백업에 안내만 보여 준다.
+   · e클래스와 같은 Google Identity Services(CLIENT_ID) 를 쓴다. 스크립트는 이 호스트에서만 동적으로 넣는다(오프라인 미니앱에서 네트워크 시도 없음).
+   · ID 토큰(JWT payload)을 클라이언트에서 검증: aud === CLIENT_ID · email_verified === true · email(소문자) === sdhokor@gmail.com · exp > now
+   · 통과하면 sessionStorage 'pk.google.sess' 에 만료 전까지만 유지. 탭을 닫거나 만료되면 다시 잠근다.
+   · 정적 GitHub Pages라 소스 자체를 숨기는 서버 측 차단은 아니다 README 4절 참고. */
+const GoogleGate = (function(){
+  const CLIENT_ID = '1030410103' + '401-9cglrc85uds9ol8mg83n9jvkfaaf0agj.apps.googleusercontent.com';
+  const ALLOWED_EMAIL = 'sdhokor@gmail.com';
+  const SESS_KEY = 'pk.google.sess';
+  const GSI_SRC = 'https://accounts.google.com/gsi/client';
+  const PAGES_HOST = 'sdhokor.github.io';
+  let st = null;             // null = 닫힘. 열려 있으면 { mode:'need'|'denied'|'expired', deniedEmail:'', msg:'' }
+  let gsiState = 'idle';     // idle | loading | ready | error
+  let gsiTimer = null, expiryTimer = null;
 
-  function rawGet(k){ try{ return localStorage.getItem(k); }catch(e){ return null; } }
-  function rawSet(k, v){ try{ localStorage.setItem(k, v); return true; }catch(e){ return false; } }
-  function rawDel(k){ try{ localStorage.removeItem(k); }catch(e){} }
-  function configured(){ return !!(rawGet(K.hash) && rawGet(K.salt)); }
-  function savedLen(){ const n = parseInt(rawGet(K.len) || '0', 10); return (n >= 4 && n <= 6) ? n : 4; }
-  function sessionOpen(){ try{ return sessionStorage.getItem(K.sess) === '1'; }catch(e){ return false; } }
-  function setSession(on){ try{ if(on) sessionStorage.setItem(K.sess, '1'); else sessionStorage.removeItem(K.sess); }catch(e){} }
+  function gateEnabled(){ return location.hostname === PAGES_HOST || window.PK_GOOGLE_FORCE_GATE === true; }
   function isOpen(){ return !!st; }
-  function isVerify(m){ return m === 'lock' || m === 'change-verify' || m === 'remove-verify'; }
 
-  function randHex(n){
-    const b = new Uint8Array(n);
-    if(window.crypto && crypto.getRandomValues) crypto.getRandomValues(b);
-    else for(let i = 0; i < n; i++) b[i] = Math.floor(Math.random() * 256);
-    return Array.prototype.map.call(b, function(x){ return ('0' + x.toString(16)).slice(-2); }).join('');
+  function b64urlDecode(s){
+    let x = String(s).replace(/-/g, '+').replace(/_/g, '/');
+    while(x.length % 4) x += '=';
+    const bin = atob(x);
+    const bytes = new Uint8Array(bin.length);
+    for(let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    if(window.TextDecoder) return new TextDecoder('utf-8').decode(bytes);
+    return decodeURIComponent(escape(bin));
   }
-  function toHex(buf){ let s = ''; for(let i = 0; i < buf.length; i++) s += ('0' + buf[i].toString(16)).slice(-2); return s; }
-  function hashPin(salt, pin){
-    const data = String(salt) + ':' + String(pin);
+  function decodeJwt(tok){
+    if(typeof tok !== 'string') return null;
+    const parts = tok.split('.');
+    if(parts.length < 2) return null;
+    try{ const p = JSON.parse(b64urlDecode(parts[1])); return (p && typeof p === 'object') ? p : null; }catch(e){ return null; }
+  }
+  function validatePayload(p){
+    if(!p) return { ok:false, reason:'invalid' };
+    if(p.aud !== CLIENT_ID) return { ok:false, reason:'invalid' };
+    if(p.email_verified !== true) return { ok:false, reason:'unverified', email:String(p.email || '') };
+    const email = String(p.email || '').toLowerCase();
+    if(email !== ALLOWED_EMAIL) return { ok:false, reason:'denied', email:String(p.email || ''), name:String(p.name || '') };
+    const exp = Number(p.exp || 0);
+    if(!exp || exp * 1000 <= Date.now()) return { ok:false, reason:'expired', email:email };
+    return { ok:true, email:email, name:String(p.name || ''), picture:String(p.picture || ''), exp:exp };
+  }
+
+  function peekSession(){
     try{
-      if(window.crypto && crypto.subtle && crypto.subtle.digest && window.TextEncoder){
-        return crypto.subtle.digest('SHA-256', new TextEncoder().encode(data))
-          .then(function(d){ return toHex(new Uint8Array(d)); })
-          .catch(function(){ return sha256Hex(data); });
-      }
-    }catch(e){}
-    return Promise.resolve(sha256Hex(data));
+      const raw = sessionStorage.getItem(SESS_KEY);
+      if(!raw) return { exists:false };
+      const o = JSON.parse(raw);
+      if(!o || o.email !== ALLOWED_EMAIL || !o.exp) return { exists:true, invalid:true };
+      if(o.exp * 1000 <= Date.now()) return { exists:true, expired:true };
+      return { exists:true, expired:false, session:o };
+    }catch(e){ return { exists:false }; }
   }
-  /* HTTP(비보안 컨텍스트) 등 crypto.subtle 이 없을 때 쓰는 순수 JS SHA-256 */
-  function sha256Hex(message){
-    const K256 = [
-      0x428a2f98,0x71374491,0xb5c0fbcf,0xe9b5dba5,0x3956c25b,0x59f111f1,0x923f82a4,0xab1c5ed5,
-      0xd807aa98,0x12835b01,0x243185be,0x550c7dc3,0x72be5d74,0x80deb1fe,0x9bdc06a7,0xc19bf174,
-      0xe49b69c1,0xefbe4786,0x0fc19dc6,0x240ca1cc,0x2de92c6f,0x4a7484aa,0x5cb0a9dc,0x76f988da,
-      0x983e5152,0xa831c66d,0xb00327c8,0xbf597fc7,0xc6e00bf3,0xd5a79147,0x06ca6351,0x14292967,
-      0x27b70a85,0x2e1b2138,0x4d2c6dfc,0x53380d13,0x650a7354,0x766a0abb,0x81c2c92e,0x92722c85,
-      0xa2bfe8a1,0xa81a664b,0xc24b8b70,0xc76c51a3,0xd192e819,0xd6990624,0xf40e3585,0x106aa070,
-      0x19a4c116,0x1e376c08,0x2748774c,0x34b0bcb5,0x391c0cb3,0x4ed8aa4a,0x5b9cca4f,0x682e6ff3,
-      0x748f82ee,0x78a5636f,0x84c87814,0x8cc70208,0x90befffa,0xa4506ceb,0xbef9a3f7,0xc67178f2];
-    const H = [0x6a09e667,0xbb67ae85,0x3c6ef372,0xa54ff53a,0x510e527f,0x9b05688c,0x1f83d9ab,0x5be0cd19];
-    const bytes = [];
-    const utf8 = unescape(encodeURIComponent(String(message)));
-    for(let i = 0; i < utf8.length; i++) bytes.push(utf8.charCodeAt(i));
-    const bitLen = bytes.length * 8;
-    bytes.push(0x80);
-    while(bytes.length % 64 !== 56) bytes.push(0);
-    const hi = Math.floor(bitLen / 4294967296), lo = bitLen >>> 0;
-    bytes.push((hi >>> 24) & 255, (hi >>> 16) & 255, (hi >>> 8) & 255, hi & 255, (lo >>> 24) & 255, (lo >>> 16) & 255, (lo >>> 8) & 255, lo & 255);
-    const w = new Uint32Array(64);
-    function rotr(x, n){ return (x >>> n) | (x << (32 - n)); }
-    for(let off = 0; off < bytes.length; off += 64){
-      for(let i = 0; i < 16; i++) w[i] = ((bytes[off + i*4] << 24) | (bytes[off + i*4 + 1] << 16) | (bytes[off + i*4 + 2] << 8) | bytes[off + i*4 + 3]) >>> 0;
-      for(let i = 16; i < 64; i++){
-        const s0 = rotr(w[i-15], 7) ^ rotr(w[i-15], 18) ^ (w[i-15] >>> 3);
-        const s1 = rotr(w[i-2], 17) ^ rotr(w[i-2], 19) ^ (w[i-2] >>> 10);
-        w[i] = (w[i-16] + s0 + w[i-7] + s1) >>> 0;
-      }
-      let a = H[0], b = H[1], c = H[2], d = H[3], e = H[4], f = H[5], g = H[6], h = H[7];
-      for(let i = 0; i < 64; i++){
-        const S1 = rotr(e, 6) ^ rotr(e, 11) ^ rotr(e, 25);
-        const ch = (e & f) ^ (~e & g);
-        const t1 = (h + S1 + ch + K256[i] + w[i]) >>> 0;
-        const S0 = rotr(a, 2) ^ rotr(a, 13) ^ rotr(a, 22);
-        const maj = (a & b) ^ (a & c) ^ (b & c);
-        const t2 = (S0 + maj) >>> 0;
-        h = g; g = f; f = e; e = (d + t1) >>> 0; d = c; c = b; b = a; a = (t1 + t2) >>> 0;
-      }
-      H[0] = (H[0] + a) >>> 0; H[1] = (H[1] + b) >>> 0; H[2] = (H[2] + c) >>> 0; H[3] = (H[3] + d) >>> 0;
-      H[4] = (H[4] + e) >>> 0; H[5] = (H[5] + f) >>> 0; H[6] = (H[6] + g) >>> 0; H[7] = (H[7] + h) >>> 0;
-    }
-    return H.map(function(x){ return ('00000000' + x.toString(16)).slice(-8); }).join('');
+  function currentSession(){ const p = peekSession(); return (p.exists && !p.expired) ? p.session : null; }
+  function loggedIn(){ return !!currentSession(); }
+  function writeSession(ok){
+    try{ sessionStorage.setItem(SESS_KEY, JSON.stringify({ email:ok.email, name:ok.name, picture:ok.picture, exp:ok.exp, at:Date.now() })); }catch(e){}
+  }
+  function clearSession(){ try{ sessionStorage.removeItem(SESS_KEY); }catch(e){} }
+
+  function startExpiryWatch(){
+    if(expiryTimer) return;
+    expiryTimer = setInterval(function(){
+      if(!gateEnabled() || st) return;
+      if(!currentSession()) openGate('expired', { msg:'다시 로그인해 주세요.' });
+    }, 15000);
   }
 
-  function stopTimer(){ if(timer){ clearInterval(timer); timer = null; } }
-  function startTimer(){
-    stopTimer();
-    timer = setInterval(function(){
-      if(Date.now() >= until){ stopTimer(); fails = 0; until = 0; if(st) render(); return; }
-      const el = $('#lockCool'); if(el) el.textContent = String(Math.ceil((until - Date.now()) / 1000));
-    }, 250);
-  }
-
-  function dotsHTML(){
-    let s = '';
-    for(let i = 0; i < 6; i++) s += '<span class="lock-dot' + (i < (st ? st.buf.length : 0) ? ' on' : '') + '"></span>';
-    return s;
-  }
-  function titleSub(){
-    switch(st.mode){
-      case 'setup': return st.step === 1
-        ? ['나만의 PIN 설정', '4~6자리 숫자 PIN을 정해 주세요. 이 브라우저에만 저장되고 평문으로 남지 않아요.']
-        : ['PIN 한 번 더 입력', '확인을 위해 같은 PIN을 다시 입력해 주세요.'];
-      case 'lock': return ['PIN 잠금', '포켓몬 도감을 열려면 PIN을 입력해 주세요.'];
-      case 'change-verify': return ['현재 PIN 확인', '지금 쓰는 PIN을 입력해 주세요.'];
-      case 'change-new': return st.step === 1
-        ? ['새 PIN 입력', '새로 쓸 4~6자리 숫자를 입력해 주세요.']
-        : ['새 PIN 한 번 더 입력', '확인을 위해 새 PIN을 다시 입력해 주세요.'];
-      case 'remove-verify': return ['PIN 잠금 해제', '지금 쓰는 PIN을 입력하면 이 브라우저에서 잠금이 풀려요.'];
-    }
-    return ['PIN', ''];
-  }
-  function okLabel(){
-    if(st.mode === 'setup') return st.step === 1 ? '다음' : 'PIN 설정';
-    if(st.mode === 'change-new') return st.step === 1 ? '다음' : 'PIN 바꾸기';
-    if(st.mode === 'lock') return '열기';
-    if(st.mode === 'remove-verify') return '잠금 해제';
-    return '확인';
-  }
-  function canOk(){
-    if(Date.now() < until) return false;
-    if(isVerify(st.mode)) return st.buf.length === savedLen();
-    return st.step === 1 ? st.buf.length >= 4 : st.buf.length === st.first.length;
-  }
-  function render(){
-    if(!st) return;
+  function renderGate(){
     const root = $('#lockRoot'); if(!root) return;
-    const cooling = Date.now() < until;
-    const ts = titleSub();
-    const title = ts[0], sub = ts[1];
-    let msgHtml = '';
-    if(cooling) msgHtml = '5회 연속 틀렸어요. <span id="lockCool">' + Math.ceil((until - Date.now()) / 1000) + '</span>초 뒤에 다시 시도해 주세요.';
-    else if(st.msg) msgHtml = esc(st.msg);
-    const dis = cooling ? ' disabled' : '';
-    function key(n){ return '<button type="button" class="lock-key" data-pk="' + n + '" aria-label="' + n + '"' + dis + '>' + n + '</button>'; }
-    let pad = '';
-    for(let n = 1; n <= 9; n++) pad += key(n);
-    pad += '<span class="lock-key ghost" aria-hidden="true"></span>' + key(0) +
-      '<button type="button" class="lock-key ghost" data-pk="del" aria-label="지우기"' + dis + '>⌫</button>';
-    root.innerHTML = '<div class="lock-screen" role="dialog" aria-modal="true" aria-label="' + esc(title) + '">' +
-      '<div class="lock-card' + (st.shake ? ' shake' : '') + '">' +
+    if(!st){ root.classList.remove('open'); root.innerHTML = ''; document.body.classList.remove('modal-open'); return; }
+    let inner = '';
+    if(st.mode === 'denied'){
+      inner = '<div class="ggate-alert err" role="alert">' +
+          '<b>허용되지 않은 계정입니다 (전용 도감)</b>' +
+          '<span>' + (st.deniedEmail ? esc(st.deniedEmail) + ' 계정으로는 열 수 없어요. ' : '') + esc(ALLOWED_EMAIL) + ' 계정으로 로그인해 주세요.</span>' +
+        '</div>' +
+        '<button type="button" class="btn sm ggate-switch" data-gg="switch">다른 계정으로 로그인</button>';
+    } else {
+      let alert = '';
+      if(st.mode === 'expired'){
+        alert = '<div class="ggate-alert" role="alert"><b>로그인이 만료됐어요</b><span>' + esc(st.msg || '다시 Google 계정으로 로그인해 주세요.') + '</span></div>';
+      } else if(st.msg){
+        alert = '<div class="ggate-alert err" role="alert"><span>' + esc(st.msg) + '</span></div>';
+      } else if(gsiState === 'error'){
+        alert = '<div class="ggate-alert err" role="alert"><b>Google 로그인을 불러오지 못했어요</b><span>네트워크를 확인한 뒤 다시 시도해 주세요.</span></div>' +
+          '<button type="button" class="btn sm primary ggate-retry" data-gg="retry">다시 시도</button>';
+      } else {
+        alert = '<div class="ggate-loading" id="ggateLoading">Google 로그인 준비 중…</div>';
+      }
+      inner = alert + '<div id="gbtn" class="ggate-btn" aria-label="Google 계정 선택"></div>';
+    }
+    root.innerHTML = '<div class="lock-screen ggate-screen" role="dialog" aria-modal="true" aria-label="전용 도감 Google 로그인">' +
+      '<div class="lock-card ggate-card">' +
         '<div class="lock-brand">' +
           '<svg class="lock-ball" viewBox="0 0 42 42" aria-hidden="true">' +
             '<circle cx="21" cy="21" r="18" fill="none" stroke="rgba(255,255,255,.22)" stroke-width="1.5"/>' +
@@ -2512,172 +2683,130 @@ const PinGate = (function(){
             '<circle cx="21" cy="21" r="5" fill="#0A0A0C" stroke="rgba(217,178,124,.55)" stroke-width="1.2"/>' +
             '<circle cx="21" cy="21" r="2" fill="#C2562D"/>' +
           '</svg>' +
-          '<div class="lock-kicker">POKÉDEX</div>' +
-          '<div class="lock-title">' + esc(title) + '</div>' +
-          '<div class="lock-sub">' + esc(sub) + '</div>' +
+          '<div class="lock-kicker">POKÉDEX · PRIVATE</div>' +
+          '<div class="lock-title">전용 도감 · Google 로그인</div>' +
+          '<div class="lock-sub">' + esc(ALLOWED_EMAIL) + ' 계정으로만 열 수 있어요.</div>' +
         '</div>' +
-        '<div class="lock-dots' + (st.shake ? ' shake' : '') + '" aria-label="입력 ' + st.buf.length + '자리">' + dotsHTML() + '</div>' +
-        '<div class="lock-msg' + ((cooling || st.err) ? ' err' : '') + '" role="alert">' + msgHtml + '</div>' +
-        '<div class="lock-pad">' + pad + '</div>' +
-        '<button type="button" class="lock-ok" data-pk="ok"' + (canOk() ? '' : ' disabled') + '>' + esc(okLabel()) + '</button>' +
-        (st.mode === 'lock' ? '<div class="lock-note">PIN은 이 브라우저에 랜덤 salt + SHA-256 해시로만 저장돼요. PIN을 잊었다면 브라우저의 이 사이트 데이터를 지워야 해요.</div>' : '') +
-        (st.mode === 'change-verify' || st.mode === 'remove-verify' ? '<button type="button" class="lock-link" data-pk="cancel">취소</button>' : '') +
+        inner +
+        '<div class="lock-note ggate-note">' + esc(ALLOWED_EMAIL) + ' Google 계정만 통과해요.<br>로그인 상태는 이 탭에서만 유지되고, 탭을 닫거나 로그인이 만료되면 다시 물어요.</div>' +
       '</div>' +
     '</div>';
     root.classList.add('open');
     document.body.classList.add('modal-open');
-    if(st.shake){
-      st.shake = false;
-      setTimeout(function(){
-        $$('#lockRoot .shake').forEach(function(el){ el.classList.remove('shake'); });
-      }, 480);
-    }
+    if(gsiState === 'ready' && st.mode !== 'denied') mountButton();
   }
 
-  function stopTimerAndClose(){
-    stopTimer();
-    st = null;
-    const root = $('#lockRoot');
-    if(root){ root.classList.remove('open'); root.innerHTML = ''; }
-    document.body.classList.remove('modal-open');
+  function mountButton(){
+    if(!st || st.mode === 'denied') return;
+    const el = $('#gbtn'); if(!el) return;
+    if(!(window.google && google.accounts && google.accounts.id)) return;
+    try{
+      google.accounts.id.initialize({ client_id: CLIENT_ID, callback: onCredential, auto_select: false, cancel_on_tap_outside: true, use_fedcm_for_button: false });
+      el.innerHTML = '';
+      google.accounts.id.renderButton(el, {
+        type: 'standard', theme: 'outline', size: 'large', shape: 'pill',
+        text: 'signin_with', logo_alignment: 'left', locale: 'ko',
+        width: Math.min(300, Math.max(240, (el.clientWidth || 300) - 4))
+      });
+      const ld = $('#ggateLoading'); if(ld) ld.remove();
+      el.classList.add('ready');
+      gsiState = 'ready';
+    }catch(e){ gsiState = 'error'; if(st) renderGate(); }
   }
-  function open(state){
-    st = state;
-    render();
-  }
-
-  function submit(){
-    if(!st || st.busy) return;
-    if(Date.now() < until) return;
-    if(st.mode === 'setup' || st.mode === 'change-new'){
-      if(st.step === 1){
-        if(st.buf.length < 4) return;
-        st.first = st.buf; st.buf = ''; st.step = 2; st.msg = ''; st.err = false; render(); return;
-      }
-      if(st.buf.length !== st.first.length) return;
-      if(st.buf !== st.first){
-        st.step = 1; st.first = ''; st.buf = ''; st.msg = 'PIN이 서로 달라요. 처음부터 다시 입력해 주세요.'; st.err = true; st.shake = true; render(); return;
-      }
-      saveNewPin(st.buf, st.mode);
+  function waitForGsi(n){
+    if(gsiState === 'error') return;
+    if(window.google && google.accounts && google.accounts.id){
+      gsiState = 'ready';
+      if(st && st.mode !== 'denied') mountButton();
       return;
     }
-    if(st.buf.length !== savedLen()) return;
-    const pin = st.buf;
-    st.busy = true;
-    hashPin(rawGet(K.salt) || '', pin).then(function(h){
-      if(!st) return;
-      st.busy = false;
-      if(h === rawGet(K.hash)){
-        fails = 0;
-        if(st.mode === 'lock'){ setSession(true); stopTimerAndClose(); }
-        else if(st.mode === 'change-verify'){ st.mode = 'change-new'; st.step = 1; st.buf = ''; st.first = ''; st.msg = ''; st.err = false; render(); }
-        else if(st.mode === 'remove-verify'){ removePin(); }
-      } else {
-        fails++;
-        st.buf = '';
-        if(fails >= MAX_TRY){
-          until = Date.now() + COOLDOWN_MS;
-          st.msg = ''; st.err = true; st.shake = true; startTimer();
-        } else {
-          st.msg = 'PIN이 맞지 않아요. 남은 시도 ' + (MAX_TRY - fails) + '회'; st.err = true; st.shake = true;
-        }
-        render();
-      }
-    });
+    if(n > 40){ gsiState = 'error'; if(st) renderGate(); return; }
+    gsiTimer = setTimeout(function(){ waitForGsi(n + 1); }, 150);
+  }
+  function ensureGsi(){
+    if(window.google && google.accounts && google.accounts.id){ gsiState = 'ready'; mountButton(); return; }
+    if(gsiState === 'loading') return;
+    gsiState = 'loading';
+    const old = document.getElementById('gsiScript'); if(old) old.parentNode.removeChild(old);
+    const sc = document.createElement('script');
+    sc.id = 'gsiScript'; sc.src = GSI_SRC; sc.async = true; sc.defer = true;
+    sc.onerror = function(){ gsiState = 'error'; if(st) renderGate(); };
+    sc.onload = function(){ waitForGsi(0); };
+    document.head.appendChild(sc);
+    waitForGsi(0);
   }
 
-  function saveNewPin(pin, mode){
-    const salt = randHex(16);
-    hashPin(salt, pin).then(function(h){
-      rawSet(K.salt, salt); rawSet(K.hash, h); rawSet(K.len, String(pin.length)); rawDel(K.off);
-      setSession(true);
-      stopTimerAndClose();
-      if(mode === 'setup' && !reopenAfter){
-        toast('PIN 잠금을 설정했어요 — 다음부터 열 때 PIN을 물어요');
-      } else {
-        reopenAfter = false;
-        openBackup();
-        toast(mode === 'setup' ? 'PIN 잠금을 설정했어요' : 'PIN을 바꿨어요');
-      }
-    });
-  }
-  function removePin(){
-    rawDel(K.hash); rawDel(K.salt); rawDel(K.len);
-    rawSet(K.off, '1');
-    setSession(false);
-    fails = 0; until = 0; stopTimerAndClose();
-    if(reopenAfter){ reopenAfter = false; openBackup(); }
-    toast('PIN 잠금을 해제했어요');
+  function onCredential(resp){
+    const token = resp && resp.credential;
+    if(!token || !st) return;
+    const v = validatePayload(decodeJwt(token));
+    if(v.ok){
+      writeSession(v);
+      st = null;
+      gsiState = 'ready';
+      renderGate();
+      toast('Google 로그인됨 · ' + v.email);
+      return;
+    }
+    if(v.reason === 'denied'){
+      st.mode = 'denied'; st.deniedEmail = v.email || ''; st.msg = '';
+      try{ if(window.google && google.accounts && google.accounts.id && google.accounts.id.disableAutoSelect) google.accounts.id.disableAutoSelect(); }catch(e){}
+      renderGate();
+      return;
+    }
+    st.mode = v.reason === 'expired' ? 'expired' : 'need';
+    st.deniedEmail = '';
+    st.msg = v.reason === 'expired' ? '다시 로그인해 주세요.' : (v.reason === 'unverified' ? '이메일 인증이 되지 않은 계정이에요.' : '로그인 정보를 확인할 수 없어요. 다시 시도해 주세요.');
+    renderGate();
   }
 
-  function press(k){
+  function action(kind){
     if(!st) return;
-    if(k === 'cancel'){
-      if(st.mode === 'change-verify' || st.mode === 'remove-verify'){
-        stopTimerAndClose();
-        if(reopenAfter){ reopenAfter = false; openBackup(); }
-      }
-      return;
-    }
-    if(Date.now() < until) return;
-    if(k === 'del'){ st.buf = st.buf.slice(0, -1); st.msg = ''; st.err = false; render(); return; }
-    if(k === 'ok'){ submit(); return; }
-    if(/^[0-9]$/.test(k)){
-      const max = isVerify(st.mode) ? savedLen() : 6;
-      if(st.buf.length >= max) return;
-      st.buf += k; st.msg = ''; st.err = false;
-      render();
-      if(isVerify(st.mode) && st.buf.length === savedLen()){
-        const snap = st.buf;
-        setTimeout(function(){ if(st && st.buf === snap) submit(); }, 110);
-      }
-    }
+    if(kind === 'switch'){ st.mode = 'need'; st.deniedEmail = ''; st.msg = ''; renderGate(); ensureGsi(); return; }
+    if(kind === 'retry'){ gsiState = 'idle'; st.mode = 'need'; st.msg = ''; renderGate(); ensureGsi(); return; }
   }
-
+  function openGate(mode, opts){
+    opts = opts || {};
+    st = { mode: mode || 'need', deniedEmail: opts.email || '', msg: opts.msg || '' };
+    renderGate();
+    if(st.mode !== 'denied' && gsiState !== 'ready') ensureGsi();
+  }
   function boot(){
-    if(configured()){
-      if(!sessionOpen()) open({ mode:'lock', step:1, buf:'', first:'', msg:'', err:false });
-    } else if(rawGet(K.off) !== '1'){
-      open({ mode:'setup', step:1, buf:'', first:'', msg:'', err:false });
-    }
+    if(!gateEnabled()) return;
+    startExpiryWatch();
+    const p = peekSession();
+    if(p.exists && !p.expired && !p.invalid) return;   /* 이 탭에서 이미 통과(만료 전) */
+    if(p.exists) clearSession();
+    if(p.expired) openGate('expired', { msg:'다시 로그인해 주세요.' });
+    else openGate('need');
   }
-  function lockNow(){
-    setSession(false);
-    if(configured()) open({ mode:'lock', step:1, buf:'', first:'', msg:'', err:false });
-    else { reopenAfter = false; startSetup(false); }
-  }
-  function startSetup(fromSettings){
-    reopenAfter = !!fromSettings;
-    fails = 0; until = 0; stopTimer();
-    open({ mode:'setup', step:1, buf:'', first:'', msg:'', err:false });
-  }
-  function startChange(){
-    reopenAfter = true;
-    fails = 0; until = 0; stopTimer();
-    open({ mode:'change-verify', step:1, buf:'', first:'', msg:'', err:false });
-  }
-  function startRemove(){
-    reopenAfter = true;
-    fails = 0; until = 0; stopTimer();
-    open({ mode:'remove-verify', step:1, buf:'', first:'', msg:'', err:false });
+  function signOut(){
+    clearSession();
+    try{ if(window.google && google.accounts && google.accounts.id && google.accounts.id.disableAutoSelect) google.accounts.id.disableAutoSelect(); }catch(e){}
+    if(gateEnabled()) openGate('need');
+    else toast('로그아웃했어요');
   }
   function api(){
-    return { boot:boot, isOpen:isOpen, lockNow:lockNow, startSetup:function(){ startSetup(true); }, startChange:startChange, startRemove:startRemove,
-             configured:configured, savedLen:savedLen, press:press, sha256Hex:sha256Hex, keys:K };
+    return { boot: boot, isOpen: isOpen, gateEnabled: gateEnabled, loggedIn: loggedIn, session: currentSession,
+             open: function(){ openGate('need'); }, signOut: signOut, action: action,
+             handleCredential: onCredential, decode: decodeJwt, validate: validatePayload,
+             clientId: CLIENT_ID, allowedEmail: ALLOWED_EMAIL, keys: { sess: SESS_KEY } };
   }
-  return { boot:boot, isOpen:isOpen, lockNow:lockNow, startSetup:startSetup, startChange:startChange, startRemove:startRemove, press:press, configured:configured, savedLen:savedLen, api:api };
+  return { boot: boot, isOpen: isOpen, gateEnabled: gateEnabled, signOut: signOut, action: action, api: api };
 })();
-function pinSettingsHTML(){
-  const on = PinGate.configured();
-  return '<div class="pin-state"><span class="pin-pill' + (on ? ' on' : '') + '">' + (on ? '잠금 켜짐 · ' + PinGate.savedLen() + '자리' : '잠금 꺼짐') + '</span>' +
-      '<span class="small muted">' + (on ? '앱을 열 때 PIN을 물어요' : 'PIN을 설정하면 앱을 열 때 물어요') + '</span></div>' +
-    '<div class="pin-actions">' +
-      (on ? '<button type="button" class="btn sm primary" data-act="pin-lock-now">지금 잠그기</button>' +
-            '<button type="button" class="btn sm" data-act="pin-change">PIN 변경</button>' +
-            '<button type="button" class="btn sm" data-act="pin-remove">PIN 잠금 해제</button>'
-          : '<button type="button" class="btn sm primary" data-act="pin-setup">PIN 설정</button>') +
-    '</div>' +
-    '<div class="small muted" style="margin-top:8px;line-height:1.55">자동 잠금 — 현재 브라우저 탭을 닫았다 다시 열면 PIN을 다시 입력해요.<br>PIN은 이 브라우저에 랜덤 salt + SHA-256 해시로만 저장되고, JSON 백업·동기화에는 포함되지 않아요.</div>';
+function googleSettingsHTML(){
+  if(!GoogleGate.gateEnabled()){
+    return '<div class="pin-state"><span class="pin-pill">미니앱 · 로컬</span><span class="small muted">이 화면에서는 로그인 없이 열려요</span></div>' +
+      '<div class="small muted" style="line-height:1.55">웹 버전(<b>sdhokor.github.io/pokedex</b>)에서는 Google 계정(<b>sdhokor@gmail.com</b>) 로그인으로 보호됩니다.</div>';
+  }
+  const s = GoogleGate.api().session();
+  if(s){
+    return '<div class="pin-state"><span class="pin-pill on">로그인됨</span><span class="small"><b>' + esc(s.email) + '</b>' + (s.name ? ' · ' + esc(s.name) : '') + '</span></div>' +
+      '<div class="pin-actions"><button type="button" class="btn sm" data-act="google-logout">로그아웃</button></div>' +
+      '<div class="small muted" style="margin-top:8px;line-height:1.55">이 탭에서 ' + esc(new Date(s.exp * 1000).toLocaleString('ko-KR')) + '까지 유지돼요. 탭을 닫거나 로그인이 만료되면 다시 로그인해야 해요.</div>';
+  }
+  return '<div class="pin-state"><span class="pin-pill">로그아웃됨</span></div>' +
+    '<div class="pin-actions"><button type="button" class="btn sm primary" data-act="google-login">Google 로그인</button></div>';
 }
 
 /* ───────── 동기화 어댑터 연결 (sync.js) · 외부 공개 API ───────── */
@@ -2697,7 +2826,7 @@ function syncRefresh(){
   window.PK_SYNC_AUTOSTART();
 }
 window.PK_APP = {
-  version: '2.3.0',
+  version: '2.4.0',
   repo: (window.PK_CONFIG && window.PK_CONFIG.repo) || 'sdhokor/pokedex',
   pagesUrl: (window.PK_CONFIG && window.PK_CONFIG.pagesUrl) || 'https://sdhokor.github.io/pokedex/',
   storageKeys: STORAGE_KEYS,
@@ -2707,7 +2836,7 @@ window.PK_APP = {
   snapshot: function(){ return Storage.snapshot(); },
   importSnapshot: function(map){ const n = importSnapshot(map); renderApp(); return n; },
   exportJson: exportJson,
-  pin: PinGate.api()
+  google: GoogleGate.api()
 };
 
 /* ───────── v9: 실행 취소 토스트 · 맨 위로 버튼 · 상세 모달 스와이프 ───────── */
@@ -2765,7 +2894,7 @@ $('#btnBackup').addEventListener('click', openBackup);
 initV9UI();
 renderApp();
 syncRefresh();
-PinGate.boot();
+GoogleGate.boot();
 setInterval(tickDday, 1000);
 
 })();

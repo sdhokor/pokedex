@@ -4,13 +4,13 @@
 
 - 배포: **https://sdhokor.github.io/pokedex/** — 저장소 **`sdhokor/pokedex`** (GitHub Pages, `main` / 루트)
 - 이 폴더가 곧 배포 루트입니다. 모든 경로는 상대경로.
-- 앱을 열면 PIN 잠금 화면이 먼저 뜹니다 (아래 4절).
+- 웹 버전(`sdhokor.github.io/pokedex`)을 열면 **Google 로그인 게이트**가 먼저 뜹니다 — `sdhokor@gmail.com` 계정만 통과(아래 4절). 피클 미니앱·로컬에서는 게이트 없이 바로 열립니다.
 
 ## 1. 파일 구성
 
 ```
 index.html              화면 뼈대 · 스크립트 로드
-app.js                  앱 본체 (렌더 · 상태 · 이벤트 · PIN 잠금)
+app.js                  앱 본체 (렌더 · 상태 · 이벤트 · Google 로그인 게이트 · 포획 축하 애니메이션)
 app.css                 블랙 에디토리얼 스타일
 sync.js                 배포 설정(PK_CONFIG) · 클라우드 동기화 어댑터 훅(PK_SYNC) — 앱 코드와 분리
 manifest.webmanifest    PWA 매니페스트 (상대경로)
@@ -55,30 +55,25 @@ sprites/atlas_*.webp    스프라이트 아틀라스 18장
 | `pk.ms.<항목id>` | `"1"` | 미스어블 체크 |
 | `pk.bk.<항목id>` | `"1"` | 포켓몬 뱅크 체크리스트 |
 | `pk.ev.<항목id>` | `"1"` | 배포 HOME 대피 체크 |
-| `pk.pin.hash` · `pk.pin.salt` · `pk.pin.len` | hex 64 · hex 32 · `"4"`~`"6"` | PIN 잠금 — 랜덤 salt + SHA-256 해시(평문 없음), 자리수 |
-| `pk.pin.off` | `"1"` | 사용자가 PIN 잠금을 해제한 상태 (다음에 설정 화면을 띄우지 않음) |
 | (sessionStorage) `pk.ui` | JSON | 탭·현재 버전(`game`)·홈 추천 탭 등 화면 상태 |
-| (sessionStorage) `pk.pin.unlocked` | `"1"` | 이 탭에서 PIN 잠금을 푼 상태 — 탭을 닫으면 사라져 다시 잠금 |
+| (sessionStorage) `pk.google.sess` | JSON `{email, name, picture, exp, at}` | Google 로그인 게이트 통과 세션 — `exp`(ID 토큰 만료) 전까지만, 탭을 닫으면 사라져 다시 잠금 |
 
 - 모든 쓰기는 `Storage.set/del` 을 거치고, 값이 바뀔 때마다 `PK_SYNC.notify(key, snapshot)` 를 호출한다
-  (어댑터가 없으면 아무 일도 하지 않음). PIN 키는 이 경로를 쓰지 않는다.
+  (어댑터가 없으면 아무 일도 하지 않음). Google 로그인 세션은 localStorage 가 아니라 sessionStorage 에만 둔다.
 - 백업 모달(⚙)의 `JSON 내보내기` 는 `{app:'pokemon-dex', appId, repo:'sdhokor/pokedex', schemaVersion:2, exportedAt, keys:{pk.*:값}}`
   꼴이다. `JSON 불러오기` 는 `keys` 의 `pk.(d|g|hof|ms|bk|ev).*` 만 받아 덮어쓴다(검증은 `Storage.validKey`).
-  **`pk.pin.*` 키는 내보내기·불러오기·클라우드 동기화 어댑터에서 모두 제외된다.**
+  v9 이전 PIN 잠금의 잔여 키 `pk.pin.*` 는 v10부터 쓰지 않으며, 예전에 남아 있어도 내보내기·불러오기·클라우드 동기화에서 모두 제외된다.
 
-## 4. PIN 잠금
+## 4. Google 로그인 게이트 (v10 — 구 PIN 잠금 대체)
 
-- 첫 접속: `localStorage` 에 PIN 해시가 없으면 **"나만의 PIN 설정"** 오버레이가 뜬다. 4~6자리 숫자를 두 번 입력해 정한다.
-- 저장: `crypto.getRandomValues` 로 만든 16바이트 salt + PIN 문자열을 **SHA-256** 으로 해시해 `pk.pin.hash` 에 저장한다.
-  평문 PIN 은 어디에도 저장하지 않는다. `crypto.subtle` 을 쓸 수 없는 환경(HTTP 등)에서는 같은 알고리즘의 순수 JS 구현으로 떨어진다.
-- 앱 진입: PIN 이 설정돼 있으면 숫자 키패드 잠금 화면이 **본체 전체를 덮는다**. 자리수를 다 채우면 자동으로 확인한다.
-  - 오답: 흔들림 + `PIN이 맞지 않아요. 남은 시도 N회`. **5회 연속 실패 → 30초 쿨다운**(키패드 비활성).
-  - 정답: `sessionStorage pk.pin.unlocked = "1"` → 같은 탭 새로고침에서는 다시 묻지 않고, 브라우저/탭을 새로 열면 다시 잠긴다.
-- 설정(`⚙ 백업`) → **`잠금 · PIN`** 섹션: `지금 잠그기` · `PIN 변경`(기존 PIN 확인 → 새 PIN 2회) · `PIN 잠금 해제`(기존 PIN 확인).
-  해제하면 `pk.pin.hash/salt/len` 를 지우고 `pk.pin.off="1"` 로 표시해 앱을 그대로 연다. 다시 켜려면 `PIN 설정`.
-- 정직한 한계: 이 잠금은 **브라우저별 클라이언트 잠금**이다. 화면 가림과 평문 미저장은 보장하지만,
-  기기의 저장소를 직접 열거나 브라우저 사이트 데이터를 지우면 우회·초기화된다. PIN 을 잊으면 사이트 데이터를 지워야 한다.
-  기기 간 클라우드 동기화는 아직 연결 전(5절).
+- **웹 버전(`https://sdhokor.github.io/pokedex/`)에서만** 켜진다. `location.hostname === 'sdhokor.github.io'` 가 아니면(피클 미니앱·`file://`·localhost) 게이트 없이 바로 열리고, `⚙ 백업` → `로그인 · 보호` 에 안내만 보여 준다.
+- Google Identity Services(`https://accounts.google.com/gsi/client` — e클래스와 같은 `CLIENT_ID` 재사용) 버튼을 띄우고, 돌아온 **ID 토큰(JWT payload)** 을 클라이언트에서 검증한다.
+  - `aud === CLIENT_ID` · `email_verified === true` · `email.toLowerCase() === 'sdhokor@gmail.com'` · `exp * 1000 > Date.now()`
+  - 다른 구글 계정 → `허용되지 않은 계정입니다 (전용 도감)` + `다른 계정으로 로그인` 버튼, 만료 토큰 → `로그인이 만료됐어요`, `aud`/`email_verified` 불일치 → 거부.
+  - 통과하면 `sessionStorage pk.google.sess` 에 `{email, name, picture, exp, at}` 을 만료 전까지만 저장하고 게이트를 닫는다. 탭을 닫으면 사라지고, 만료되면(15초 주기 점검 + 새로고침) 다시 잠근다.
+- `⚙ 백업` → **`로그인 · 보호`**: 로그인된 이메일·이름·만료 시각 + `로그아웃` 버튼(세션 삭제 후 게이트 다시 표시). 구 PIN 설정 UI(`잠금 · PIN`)는 제거됐다.
+- GIS 스크립트는 이 호스트에서만 동적으로 넣는다 — 오프라인인 피클 미니앱이 외부 스크립트를 요청하지 않게. 로드 실패 시 `Google 로그인을 불러오지 못했어요` + `다시 시도` 버튼.
+- **정직한 한계**: 정적 GitHub Pages라 게이트는 **화면(UI) 차단**이다. 소스(`app.js`) 자체를 숨기는 서버 측 차단이 아니므로, 페이지를 우회해 데이터를 읽으려 하면 막을 수 없고 기록은 어차피 그 기기의 `localStorage` 에 있다. 진짜 차단이 필요하면 Cloudflare Access(Zero Trust)나 GAS 웹앱 프록시 뒤로 옮기면 된다.
 
 ## 5. 클라우드 동기화 어댑터 (sync.js)
 
@@ -97,15 +92,15 @@ window.PK_SYNC.setAdapter({
 - `PK_SYNC.notify` → debounce(기본 0.9초) 후 `push(snapshot, changedKeys)` 한 번. 스냅샷에는 `pk.pin.*` 가 들어가지 않는다.
 - `PK_SYNC.pull()` → `PK_SYNC.onRemote(map)` → `PK_APP.importSnapshot(map)` (검증 후 합치고 다시 렌더).
 - 상태·수동 조작: `PK_APP.sync.status() / flush() / pull()`, `PK_APP.snapshot()`, `PK_APP.importSnapshot(map)`,
-  `PK_APP.exportJson()`, `PK_APP.storageKeys`, `PK_APP.pin`.
+  `PK_APP.exportJson()`, `PK_APP.storageKeys`, `PK_APP.google` (`boot/isOpen/gateEnabled/loggedIn/session/signOut/handleCredential/decode/validate`).
 - 설정값: `PK_CONFIG.sync = { enabled, endpoint, adapter, debounceMs }` — 지금은 `enabled:false`, 어댑터 없음.
   (백업 모달의 `저장 · 동기화` 칸에 현재 상태가 표시된다.)
 
 ## 6. 테스트
 
-Playwright(390×844, 모바일)로 PIN 설정·잠금·오답·정답·쿨다운·변경·해제, 홈 버전 전환 · 플레이 멤버 담기/채우기/새로고침 유지 ·
-전당/버전 탭 · 작품 정보 펼침 · 도감 상세 모달 · JS 콘솔 에러 0건을 확인한다.
-(`pin_check.py` = PIN 20항목, `v9_check.py` = v9 UX 21항목 — 둘 다 에러 0건 통과)
+Playwright(390×844, 모바일)로 Google 로그인 게이트(잠금·타 계정 차단·만료 토큰 거부·통과·새로고침 유지·로그아웃), 이로치만 필터 제거, 도감/버전 필터·정렬·뷰·모달 · 플레이 멤버·타입 분석,
+포획 축하 애니메이션(파티클·글로우·콘페티 샤워·reduced-motion·연타 상한), 6개 탭 가로 넘침 0 · JS 콘솔 에러 0건을 확인한다.
+(`v9_check.py` = v9 UX 21항목, `v10_check.py` = v10 46항목 — Google 게이트 15 · 앱 회귀/이로치 제거/축하 애니메이션 23 · reduced-motion 3 · 세대/버전 100% 마일스톤 5, 모두 콘솔 에러 0건 통과. `pin_check.py` 는 구 PIN 잠금용으로 v10에서 폐기)
 
 ## 7. 데이터 출처
 
@@ -136,3 +131,14 @@ Playwright(390×844, 모바일)로 PIN 설정·잠금·오답·정답·쿨다운
   `멤버별 약점·내성`을 펼치면 멤버마다 정확한 배율(4×·0.25×·0× 포함)을 보여 준다.
 - **시각 정돈**: 타입 배지 색 대비 4.5:1 이상으로 조정, 44px 터치 영역 통일, 오른쪽 아래 `맨 위로` 버튼(스크롤 520px 이후, 토스트가 뜨면 잠시 숨김).
 
+## 9. v10 업그레이드 (2026-12-31)
+
+- **Google 로그인 게이트**(4절): 구 PIN 잠금(설정·키패드·`pk.pin.*` UI) 완전 제거 → `sdhokor@gmail.com` 전용 Google 로그인. 웹 버전만 잠금, 피클 미니앱·로컬은 바로 열림.
+- **`이로치만` 필터 제거**: 도감 필터 칩에서 뺐다(버전 도감의 이로치만은 유지). `ui.dex.shiny` 상태 제거, 이로치로 등록한 종은 이제 필터 없이도 이로치 스프라이트로 보인다. 기존 저장값(`pk.*`)은 그대로.
+- **포획 축하 애니메이션**(순수 CSS/Canvas, 외부 라이브러리 없음):
+  - 포획 체크(도감 카드·리스트 행, 도감 상세 모달, 버전 도감 행·진화, 리전폼) → 클릭 지점에서 **미니 콘페티/별빛 파티클 버스트 12~18개**(타입 색 + 골드·화이트) + 몬스터볼 `pop/shake` + 테두리 글로우 펄스.
+  - 이로치 체크 → **골드 별(✦) 18개** 버스트 + 골드 글로우(`fx-shiny`).
+  - 세대 전국도감 100% · 버전 도감 100% · 묶음 클리어 → **화면 위에서 떨어지는 콘페티 샤워**(캔버스 1장 재사용, 약 1.7초) + `🎉 …` 토스트.
+  - `prefers-reduced-motion: reduce` 면 전부 생략(토스트만), 동시 파티클 상한 120개 · 레이어 `pointer-events:none` · 파티클 DOM 자동 정리.
+- **모바일 폭 수정**: 비전 탭의 최소 콤보 카드(`.combo-item`)가 390px 화면을 넘겨 556px 로 확대(shrink-to-fit)되던 문제 수정 — 6개 탭 모두 레이아웃 폭 390 고정·가로 넘침 0.
+- `PK_APP.version = 2.4.0`, `PK_APP.google` 공개 API.
