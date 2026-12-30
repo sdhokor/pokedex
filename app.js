@@ -6,6 +6,7 @@
 const $  = (s, r) => (r || document).querySelector(s);
 const $$ = (s, r) => Array.prototype.slice.call((r || document).querySelectorAll(s));
 function esc(s){ return String(s == null ? '' : s).replace(/[&<>"']/g, function(m){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]; }); }
+function pad4(n){ return String(n).padStart(4, '0'); }
 function pctStr(a, b){ if(!b) return '0%'; const v = a / b * 100; return (v === 0 ? '0' : (v < 10 ? v.toFixed(1).replace(/\.0$/, '') : Math.round(v))) + '%'; }
 function pctVal(a, b){ return b ? (a / b * 100) : 0; }
 function pctColor(p){
@@ -39,8 +40,25 @@ function nineGenProgress(){
   return { pct: sum / 9 * 100, clearedGens: clearedGens };
 }
 function fmtPct(v){ return (v === 0 ? '0' : v.toFixed(1).replace(/\.0$/, '')) + '%'; }
-let toastTimer = null;
-function toast(msg){ const t = $('#toast'); if(!t) return; t.textContent = msg; t.classList.add('show'); clearTimeout(toastTimer); toastTimer = setTimeout(function(){ t.classList.remove('show'); }, 1900); }
+let toastTimer = null, toastAct = null;
+function hideToast(){ const t = $('#toast'); if(t) t.classList.remove('show', 'has-act'); document.body.classList.remove('toast-on'); toastAct = null; }
+function toast(msg, ms){
+  const t = $('#toast'); if(!t) return;
+  toastAct = null; t.classList.remove('has-act');
+  t.innerHTML = '<span class="toast-msg">' + esc(msg) + '</span>';
+  t.classList.add('show'); document.body.classList.add('toast-on');
+  clearTimeout(toastTimer); toastTimer = setTimeout(hideToast, ms || 1900);
+}
+/* 실행 취소 토스트 — 토스트를 탭하면 직전 상태로 되돌린다 */
+function toastUndo(msg, undoFn, ms){
+  const t = $('#toast'); if(!t) return;
+  toastAct = (typeof undoFn === 'function') ? undoFn : null;
+  t.innerHTML = '<span class="toast-msg">' + esc(msg) + '</span>' +
+    (toastAct ? '<span class="toast-sep" aria-hidden="true">·</span><button type="button" class="toast-act" aria-label="실행 취소">실행 취소</button>' : '');
+  t.classList.add('show'); t.classList.toggle('has-act', !!toastAct); document.body.classList.add('toast-on');
+  clearTimeout(toastTimer); toastTimer = setTimeout(hideToast, ms || 4500);
+}
+function runToastUndo(){ if(!toastAct) return; const fn = toastAct; hideToast(); fn(); }
 
 /* ───────── 데이터 ───────── */
 const DEX = window.PK_DEX;                 // [id, ko, en, gen, cls, t1, t2, prev, cond, games(18)]
@@ -212,7 +230,8 @@ function sprStyle(id, shiny, size){
 }
 function spr(id, shiny, size){ return '<span class="spr" style="' + sprStyle(id, shiny, size) + '" aria-hidden="true"></span>'; }
 
-const TCOL = {'노말':'#8f8776','불꽃':'#e0612a','물':'#3579c9','전기':'#d4a400','풀':'#3a9744','얼음':'#3aa9bf','격투':'#b8462b','독':'#8b3a96','땅':'#b38d33','비행':'#7484d8','에스퍼':'#d3548a','벌레':'#7f9719','바위':'#978740','고스트':'#5f4c87','드래곤':'#4c4bc0','악':'#534233','강철':'#607788','페어리':'#c263aa'};
+/* 타입 배지 색 — 글자 대비 4.5:1 이상이 되도록 조정 (v9) */
+const TCOL = {'노말':'#7b7466','불꽃':'#c15424','물':'#3476c5','전기':'#d4a400','풀':'#33853c','얼음':'#3aa9bf','격투':'#b8462b','독':'#8b3a96','땅':'#b38d33','비행':'#6370b8','에스퍼':'#bf4c7d','벌레':'#697d15','바위':'#978740','고스트':'#5f4c87','드래곤':'#4c4bc0','악':'#534233','강철':'#698294','페어리':'#ab5796'};
 const TDARK = {'전기':1,'얼음':1,'땅':1,'바위':1,'강철':1};
 function tpill(t){ if(!t) return ''; const c = TCOL[t] || '#888'; return '<span class="tpill' + (TDARK[t] ? ' dk' : '') + '" style="background:' + c + '">' + esc(t) + '</span>'; }
 function tlist(d){ return '<span class="typelist">' + tpill(d.t1) + tpill(d.t2) + '</span>'; }
@@ -461,7 +480,7 @@ function addToParty(code, id){
 function defaultUi(){
   return {
     tab:'home', game:'R', hmGame:'HG', rec:'classic', homeRec:'',
-    dex:{q:'', gen:'', type:'', uncaught:false, shiny:false, regional:false},
+    dex:{q:'', gen:'', type:'', uncaught:false, shiny:false, regional:false, view:'grid', sort:'num'},
     ver:{q:'', kind:'', uncaught:false, shiny:false},
     hm:{q:'', moves:[]},
     check:{sub:'bank', mg:'all', evf:'all'}
@@ -479,6 +498,8 @@ function loadUi(){
       if(typeof s.rec === 'string') def.rec = s.rec;
       if(typeof s.homeRec === 'string') def.homeRec = s.homeRec;
       def.dex = Object.assign(def.dex, s.dex || {});
+      if(def.dex.view !== 'list' && def.dex.view !== 'grid') def.dex.view = 'grid';
+      if(['num', 'name', 'uncaught'].indexOf(def.dex.sort) < 0) def.dex.sort = 'num';
       def.ver = Object.assign(def.ver, s.ver || {});
       def.hm = Object.assign(def.hm, s.hm || {});
       def.check = Object.assign(def.check, s.check || {});
@@ -594,11 +615,122 @@ function wikiInfoHTML(code){
       '<div class="wiki-src">출처: ' + esc(WIKI.source || '한국어 포켓몬 위키') + '</div>' +
     '</div></details>';
 }
+/* ───────── 타입 상성 (18타입 · 6세대 이후 기준) · 플레이 멤버 분석 ───────── */
+const TYPE_LIST = ['노말','불꽃','물','전기','풀','얼음','격투','독','땅','비행','에스퍼','벌레','바위','고스트','드래곤','악','강철','페어리'];
+const TYPE_CHART = {
+  '노말': {'바위':0.5,'고스트':0,'강철':0.5},
+  '불꽃': {'불꽃':0.5,'물':0.5,'풀':2,'얼음':2,'벌레':2,'바위':0.5,'드래곤':0.5,'강철':2},
+  '물': {'불꽃':2,'물':0.5,'풀':0.5,'땅':2,'바위':2,'드래곤':0.5},
+  '전기': {'물':2,'전기':0.5,'풀':0.5,'땅':0,'비행':2,'드래곤':0.5},
+  '풀': {'불꽃':0.5,'물':2,'풀':0.5,'독':0.5,'땅':2,'비행':0.5,'벌레':0.5,'바위':2,'드래곤':0.5,'강철':0.5},
+  '얼음': {'불꽃':0.5,'물':0.5,'풀':2,'얼음':0.5,'땅':2,'비행':2,'드래곤':2,'강철':0.5},
+  '격투': {'노말':2,'얼음':2,'독':0.5,'비행':0.5,'에스퍼':0.5,'벌레':0.5,'바위':2,'고스트':0,'악':2,'강철':2,'페어리':0.5},
+  '독': {'풀':2,'독':0.5,'땅':0.5,'바위':0.5,'고스트':0.5,'강철':0,'페어리':2},
+  '땅': {'불꽃':2,'전기':2,'풀':0.5,'독':2,'비행':0,'벌레':0.5,'바위':2,'강철':2},
+  '비행': {'전기':0.5,'풀':2,'격투':2,'벌레':2,'바위':0.5,'강철':0.5},
+  '에스퍼': {'격투':2,'독':2,'에스퍼':0.5,'악':0,'강철':0.5},
+  '벌레': {'불꽃':0.5,'풀':2,'격투':0.5,'독':0.5,'비행':0.5,'에스퍼':2,'고스트':0.5,'악':2,'강철':0.5,'페어리':0.5},
+  '바위': {'불꽃':2,'얼음':2,'격투':0.5,'땅':0.5,'비행':2,'벌레':2,'강철':0.5},
+  '고스트': {'노말':0,'에스퍼':2,'고스트':2,'악':0.5},
+  '드래곤': {'드래곤':2,'강철':0.5,'페어리':0},
+  '악': {'격투':0.5,'독':0.5,'비행':0.5,'에스퍼':2,'고스트':2,'악':0.5,'페어리':0.5},
+  '강철': {'불꽃':0.5,'물':0.5,'전기':0.5,'얼음':2,'바위':2,'강철':0.5,'페어리':2},
+  '페어리': {'불꽃':0.5,'격투':2,'독':0.5,'드래곤':2,'악':2,'강철':0.5}
+};
+function typeEffect(atk, defTypes){
+  let m = 1;
+  for(let i = 0; i < defTypes.length; i++){
+    const t = defTypes[i]; if(!t) continue;
+    const row = TYPE_CHART[atk]; const v = row && row[t];
+    if(v != null) m *= v;
+  }
+  return m;
+}
+function defProfile(types){
+  const weak = [], resist = [], immune = [];
+  TYPE_LIST.forEach(function(atk){
+    const m = typeEffect(atk, types);
+    if(m === 0) immune.push({t:atk, m:m});
+    else if(m < 1) resist.push({t:atk, m:m});
+    else if(m > 1) weak.push({t:atk, m:m});
+  });
+  weak.sort(function(a, b){ return b.m - a.m; });
+  resist.sort(function(a, b){ return a.m - b.m; });
+  return {weak:weak, resist:resist, immune:immune};
+}
+function fmtMult(m){ return (m === 0.25 ? '0.25' : String(m)) + '×'; }
+function teamAnalysisHTML(code){
+  const party = playParty(code).filter(function(p){ return p && p.id && DEXA[p.id]; });
+  const vshort = VER_BY[code] ? VER_BY[code].short : '';
+  const head = '<div class="sec-h" style="margin:0 0 10px"><h2>플레이 멤버 타입 분석</h2><span class="sub">' + esc(vshort) + (party.length ? ' · ' + party.length + '마리' : '') + '</span></div>';
+  if(!party.length){
+    return '<div class="card team-an" id="teamAn">' + head +
+      '<div class="small muted" style="line-height:1.6">플레이 멤버를 정하면 약점(2×·4×) · 내성(0.5×·0.25×) · 무효(0×)를 한눈에 정리해 드려요. 위 빈 칸을 누르거나 아래 추천에서 담아 보세요.</div></div>';
+  }
+  const members = party.map(function(p){
+    const d = DEXA[p.id]; const types = [d.t1, d.t2].filter(Boolean);
+    return {id:p.id, ko:d.ko, nick:p.nick || '', shiny:!!p.shiny, types:types, prof:defProfile(types)};
+  });
+  const n = members.length;
+  const stat = TYPE_LIST.map(function(atk){
+    let weak = 0, quad = 0, resist = 0, quarter = 0, immune = 0;
+    members.forEach(function(mb){
+      const m = typeEffect(atk, mb.types);
+      if(m === 0) immune++;
+      else if(m >= 4){ weak++; quad++; }
+      else if(m > 1) weak++;
+      else if(m <= 0.25){ resist++; quarter++; }
+      else if(m < 1) resist++;
+    });
+    return {t:atk, weak:weak, quad:quad, resist:resist, quarter:quarter, immune:immune};
+  });
+  const weakTypes = stat.filter(function(s){ return s.weak > 0; }).sort(function(a, b){ return (b.weak - a.weak) || (b.quad - a.quad); });
+  const resTypes  = stat.filter(function(s){ return s.resist > 0; }).sort(function(a, b){ return (b.resist - a.resist) || (b.quarter - a.quarter); });
+  const immTypes  = stat.filter(function(s){ return s.immune > 0; }).sort(function(a, b){ return b.immune - a.immune; });
+  const hotAt = Math.max(2, Math.ceil(n / 2));
+  const chip = function(s, kind){
+    const cnt = kind === 'weak' ? s.weak : (kind === 'resist' ? s.resist : s.immune);
+    const lab = kind === 'weak' ? '약점' : (kind === 'resist' ? '내성' : '무효');
+    const hot = kind === 'weak' && s.weak >= hotAt;
+    let extra = '';
+    if(kind === 'weak' && s.quad) extra = '<i class="tm-quad" title="4배 약점 멤버 있음">4×</i>';
+    else if(kind === 'resist' && s.quarter) extra = '<i class="tm-quad res" title="0.25배 내성 멤버 있음">¼×</i>';
+    return '<span class="tm-chip ' + kind + (hot ? ' hot' : '') + '" aria-label="' + esc(s.t) + ' ' + lab + ' ' + cnt + '마리">' + tpill(s.t) + '<b class="tm-cnt">' + cnt + '</b>' + extra + '</span>';
+  };
+  const row = function(kind, label, sub, list){
+    return '<div class="tm-row"><div class="tm-lab"><b>' + label + '</b><span>' + sub + '</span></div><div class="tm-chips">' +
+      (list.length ? list.map(function(s){ return chip(s, kind); }).join('') : '<span class="tm-none">없음</span>') + '</div></div>';
+  };
+  const mrows = members.map(function(mb){
+    const p = mb.prof;
+    const wr = p.weak.map(function(x){ return '<span class="tm-m' + (x.m >= 4 ? ' quad' : '') + '">' + tpill(x.t) + '<b>' + fmtMult(x.m) + '</b></span>'; }).join('');
+    const rr = p.resist.map(function(x){ return '<span class="tm-m res">' + tpill(x.t) + '<b>' + fmtMult(x.m) + '</b></span>'; }).join('');
+    const ir = p.immune.map(function(x){ return '<span class="tm-m imm">' + tpill(x.t) + '<b>0×</b></span>'; }).join('');
+    return '<div class="tm-mem">' +
+      '<div class="tm-mem-h">' + spr(mb.id, mb.shiny, 36) + '<b>' + esc(mb.nick || mb.ko) + '</b>' + (mb.nick ? '<span class="muted small">' + esc(mb.ko) + '</span>' : '') + '<span class="typelist">' + mb.types.map(tpill).join('') + '</span></div>' +
+      '<div class="tm-line"><span class="tl-k">약점</span><span class="tl-v">' + (wr || '<i class="tm-none">없음</i>') + '</span></div>' +
+      (rr ? '<div class="tm-line"><span class="tl-k">내성</span><span class="tl-v">' + rr + '</span></div>' : '') +
+      (ir ? '<div class="tm-line"><span class="tl-k">무효</span><span class="tl-v">' + ir + '</span></div>' : '') +
+    '</div>';
+  }).join('');
+  return '<div class="card team-an" id="teamAn">' + head +
+    '<div class="tm-rows">' +
+      row('weak', '약점', '2×·4×', weakTypes) +
+      row('resist', '내성', '0.5×·0.25×', resTypes) +
+      row('immune', '무효', '0×', immTypes) +
+    '</div>' +
+    '<details class="tm-mems"><summary class="tm-mems-sum"><span>멤버별 약점 · 내성</span><span class="small muted">' + n + '마리</span><span class="tm-arw" aria-hidden="true">▸</span></summary>' +
+      '<div class="tm-mem-list">' + mrows + '</div></details>' +
+    '<div class="tiny muted tm-note">칩의 숫자는 그 타입에 약한(내성인) 멤버 수예요. 같은 타입에 약한 멤버가 겹치면 그 타입을 보완하는 멤버를 고려해 보세요.</div>' +
+  '</div>';
+}
+
 function homeHTML(){
   const dc = derived.dc, ds = derived.ds;
   const ng = nineGenProgress();
   const curCode = VER_BY[ui.game] ? ui.game : 'R';
   const partyCard = homePartyHTML(curCode);
+  const teamCard = teamAnalysisHTML(curCode);
   const recCard = homeRecHTML(curCode);
   const genbars = [];
   for(let g = 1; g <= 9; g++){
@@ -663,7 +795,7 @@ function homeHTML(){
     '<div class="small muted" style="margin-top:8px">총 9세대가 각각 1/9(11.1%) 비중으로 합산돼 100%가 돼요. 세대·버전·전국도감이 각자 독립적으로 기록됩니다.</div>' +
   '</div></div>' +
 
-  '<div class="sec">' + partyCard + recCard + '</div>' + '<div class="sec"><button type="button" class="card ddaycard" style="width:100%;text-align:left" data-act="goto-check" data-sub="bank">' +
+  '<div class="sec">' + partyCard + teamCard + recCard + '</div>' + '<div class="sec"><button type="button" class="card ddaycard" style="width:100%;text-align:left" data-act="goto-check" data-sub="bank">' +
     '<div><div class="dday pix js-dday">D-65</div><small class="js-ddayclock pix muted">00:00:00</small></div>' +
     '<div class="dmeta"><b>포켓몬 뱅크 · 포켓무버 종료</b><span>2027-02-26 12:00 KST · 우선순위 체크리스트 보기 →</span></div>' +
   '</button></div>' +
@@ -680,23 +812,40 @@ function homeHTML(){
 }
 
 /* ───────── 전국도감 ───────── */
+const MAG_SVG = '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="m19.5 19.5-3.5-3.5"/></svg>';
+const VIEW_GRID_SVG = '<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="4" y="4" width="6.5" height="6.5" rx="1.2"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.2"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.2"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.2"/></svg>';
+const VIEW_LIST_SVG = '<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M9 6.5h11"/><path d="M9 12h11"/><path d="M9 17.5h11"/><circle cx="4.7" cy="6.5" r="1.15" fill="currentColor" stroke="none"/><circle cx="4.7" cy="12" r="1.15" fill="currentColor" stroke="none"/><circle cx="4.7" cy="17.5" r="1.15" fill="currentColor" stroke="none"/></svg>';
+const DEX_SORTS = [['num', '번호순'], ['name', '이름순'], ['uncaught', '미포획 우선']];
+
 function dexHTML(){
   const u = ui.dex;
   const gens = ['<button type="button" class="chip small ' + (u.gen === '' ? 'on' : '') + '" data-act="dex-gen" data-v="">전체</button>'];
   for(let g = 1; g <= 9; g++) gens.push('<button type="button" class="chip small ' + (String(u.gen) === String(g) ? 'on' : '') + '" data-act="dex-gen" data-v="' + g + '">' + g + '세대</button>');
   const types = ['', '노말', '불꽃', '물', '전기', '풀', '얼음', '격투', '독', '땅', '비행', '에스퍼', '벌레', '바위', '고스트', '드래곤', '악', '강철', '페어리'].map(function(t){ return '<option value="' + t + '"' + (u.type === t ? ' selected' : '') + '>' + (t || '타입 전체') + '</option>'; }).join('');
+  const sorts = DEX_SORTS.map(function(k){ return '<option value="' + k[0] + '"' + (u.sort === k[0] ? ' selected' : '') + '>' + k[1] + '</option>'; }).join('');
+  const isList = u.view === 'list';
   return '' +
-  '<div class="searchbox"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>' +
-  '<input id="dexQ" type="search" inputmode="search" autocomplete="off" enterkeyhint="search" placeholder="이름·초성·번호 검색 (피카츄 / ㅍㅋㅊ / 25)" value="' + esc(u.q) + '"></div>' +
-  '<div class="chips scroll">' + gens.join('') + '</div>' +
-  '<div class="filter-row">' +
-    '<select class="sel" data-sel="dex-type" aria-label="타입">' + types + '</select>' +
-    '<button type="button" class="tgl-chip ' + (u.uncaught ? 'on' : '') + '" data-act="dex-uncaught">미포획만</button>' +
-    '<button type="button" class="tgl-chip gold ' + (u.shiny ? 'on' : '') + '" data-act="dex-shiny">✦ 이로치만</button>' +
-    '<button type="button" class="tgl-chip reg ' + (u.regional ? 'on' : '') + '" data-act="dex-regional">리전폼</button>' +
+  '<div class="dex-tools" id="dexTools">' +
+    '<div class="searchbox"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>' +
+    '<input id="dexQ" type="search" inputmode="search" autocomplete="off" enterkeyhint="search" placeholder="이름·초성·번호 검색 (피카츄 / ㅍㅋㅊ / 25)" value="' + esc(u.q) + '"></div>' +
+    '<div class="chips scroll">' + gens.join('') + '</div>' +
+    '<div class="filter-row">' +
+      '<select class="sel" data-sel="dex-type" aria-label="타입">' + types + '</select>' +
+      '<select class="sel" data-sel="dex-sort" aria-label="정렬">' + sorts + '</select>' +
+      '<button type="button" class="tgl-chip ' + (u.uncaught ? 'on' : '') + '" data-act="dex-uncaught" aria-pressed="' + (!!u.uncaught) + '">미포획만</button>' +
+      '<button type="button" class="tgl-chip gold ' + (u.shiny ? 'on' : '') + '" data-act="dex-shiny" aria-pressed="' + (!!u.shiny) + '">✦ 이로치만</button>' +
+      '<button type="button" class="tgl-chip reg ' + (u.regional ? 'on' : '') + '" data-act="dex-regional" aria-pressed="' + (!!u.regional) + '">리전폼</button>' +
+    '</div>' +
   '</div>' +
-  '<div class="count-line" id="dexCount"></div><div class="tap-hint">카드 탭 = 포획 토글 · 🔍 = 상세 정보</div>' +
-  '<div class="dexgrid" id="dexList"></div>';
+  '<div class="dex-sumrow" id="dexSumRow">' +
+    '<div class="count-line" id="dexCount"></div>' +
+    '<div class="viewseg" role="group" aria-label="보기 방식">' +
+      '<button type="button" class="vs-btn' + (!isList ? ' on' : '') + '" data-act="dex-view" data-v="grid" aria-pressed="' + (!isList) + '" aria-label="그리드 보기" title="그리드 보기">' + VIEW_GRID_SVG + '</button>' +
+      '<button type="button" class="vs-btn' + (isList ? ' on' : '') + '" data-act="dex-view" data-v="list" aria-pressed="' + isList + '" aria-label="리스트 보기" title="리스트 보기">' + VIEW_LIST_SVG + '</button>' +
+    '</div>' +
+  '</div>' +
+  '<div class="tap-hint">카드 탭 = 포획 토글 · 돋보기 = 상세 정보' + (isList ? ' · 상세에서 좌우 스와이프/방향키로 이동' : '') + '</div>' +
+  '<div class="dexgrid' + (isList ? ' list' : '') + '" id="dexList"></div>';
 }
 function filterDex(){
   const u = ui.dex; const q = String(u.q || '').trim().toLowerCase(); const qn = q.replace(/^#/, '');
@@ -715,6 +864,8 @@ function filterDex(){
     }
     out.push(d);
   }
+  if(u.sort === 'name') out.sort(function(a, b){ return a.ko.localeCompare(b.ko, 'ko') || (a.id - b.id); });
+  else if(u.sort === 'uncaught') out.sort(function(a, b){ return ((dexCaught(a.id) ? 1 : 0) - (dexCaught(b.id) ? 1 : 0)) || (a.id - b.id); });
   return out;
 }
 function dexCardHTML(d){
@@ -723,23 +874,86 @@ function dexCardHTML(d){
   const rfs = REG_BY_ID[d.id];
   const regDot = rfs ? '<span class="reg-dot" title="리전폼 ' + rfs.length + '종">리전</span>' : '';
   return '<div class="dexcard' + (c ? ' caught' : ' uncaught') + (s ? ' shinyc' : '') + '" data-id="' + d.id + '">' +
-    '<button type="button" class="dex-card-btn" data-act="dex-quick-caught" data-id="' + d.id + '" aria-label="#' + d.id + ' ' + esc(d.ko) + (c ? ' 포획 해제' : ' 포획 체크') + '">' +
-      '<span class="no">#' + String(d.id).padStart(4, '0') + regDot + '</span>' +
+    '<button type="button" class="dex-card-btn" data-act="dex-quick-caught" data-id="' + d.id + '" aria-label="#' + pad4(d.id) + ' ' + esc(d.ko) + (c ? ' 포획 해제' : ' 포획 체크') + '">' +
+      '<span class="no">#' + pad4(d.id) + regDot + '</span>' +
       '<span class="marks">' + '<span class="mk ball' + (c ? ' on' : ' off') + '">' + pokeballSvg(c, 16) + '</span>' + (s ? '<span class="mk s">✦</span>' : '') + '</span>' +
       '<span class="dex-spr-wrap">' + spr(d.id, showShiny, 64) + '</span>' +
       '<span class="nm">' + esc(d.ko) + '</span>' +
       '<span class="ty">' + tpill(d.t1) + (d.t2 ? tpill(d.t2) : '') + '</span>' +
     '</button>' +
-    '<button type="button" class="dex-mag" data-act="dex-open" data-id="' + d.id + '" aria-label="' + esc(d.ko) + ' 상세 정보">' +
-      '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="11" cy="11" r="6.5"/><path d="m19.5 19.5-3.5-3.5"/></svg>' +
-    '</button>' +
+    '<button type="button" class="dex-mag" data-act="dex-open" data-id="' + d.id + '" aria-label="' + esc(d.ko) + ' 상세 정보">' + MAG_SVG + '</button>' +
   '</div>';
+}
+/* 리스트 뷰 — 한 줄에 스프라이트·번호·이름·타입 배지·몬스터볼 */
+function dexRowHTML(d){
+  const c = dexCaught(d.id), s = dexShiny(d.id);
+  const showShiny = s && ui.dex.shiny;
+  const rfs = REG_BY_ID[d.id];
+  const regDot = rfs ? '<span class="reg-dot" title="리전폼 ' + rfs.length + '종">리전</span>' : '';
+  return '<div class="dexrow' + (c ? ' caught' : ' uncaught') + (s ? ' shinyc' : '') + '" data-id="' + d.id + '">' +
+    '<button type="button" class="dex-row-btn" data-act="dex-quick-caught" data-id="' + d.id + '" aria-label="#' + pad4(d.id) + ' ' + esc(d.ko) + (c ? ' 포획 해제' : ' 포획 체크') + '">' +
+      '<span class="dr-spr">' + spr(d.id, showShiny, 44) + '</span>' +
+      '<span class="dr-info">' +
+        '<span class="dr-l1"><span class="dr-no">#' + pad4(d.id) + '</span>' + regDot + '<span class="dr-nm">' + esc(d.ko) + '</span>' + (s ? '<span class="dr-s">✦</span>' : '') + '</span>' +
+        '<span class="dr-ty">' + tpill(d.t1) + (d.t2 ? tpill(d.t2) : '') + '</span>' +
+      '</span>' +
+      '<span class="dr-ball">' + pokeballSvg(c, 22) + '</span>' +
+    '</button>' +
+    '<button type="button" class="dex-mag dr-mag" data-act="dex-open" data-id="' + d.id + '" aria-label="' + esc(d.ko) + ' 상세 정보">' + MAG_SVG + '</button>' +
+  '</div>';
+}
+/* 현재 필터 기준 요약 — 포획 N / 전체 M (남은 K종) */
+function dexSummaryHTML(list){
+  let caught = 0, shiny = 0;
+  for(let i = 0; i < list.length; i++){ const id = list[i].id; if(dexCaught(id)) caught++; if(dexShiny(id)) shiny++; }
+  const total = list.length, remain = total - caught;
+  const p = total ? caught / total * 100 : 0;
+  const filtered = total !== 1025;
+  return '<div class="ds-main">' +
+      '<span class="ds-item"><span class="ds-k">포획</span> <b>' + caught.toLocaleString('ko-KR') + '</b></span>' +
+      '<span class="ds-sep" aria-hidden="true">/</span>' +
+      '<span class="ds-item"><span class="ds-k">전체</span> <b>' + total.toLocaleString('ko-KR') + '</b></span>' +
+      '<span class="ds-remain">(남은 <b>' + remain.toLocaleString('ko-KR') + '</b>종)</span>' +
+    '</div>' +
+    '<div class="ds-sub">' + (filtered ? '필터 ' + total.toLocaleString('ko-KR') + '마리 · 전체 1,025 · ' : '') + '✦ 이로치 ' + shiny + '</div>' +
+    '<div class="bar ds-bar"><i style="width:' + p.toFixed(1) + '%;background:' + pctColor(p) + '"></i></div>';
+}
+function updateDexCount(){
+  const cnt = $('#dexCount'); if(!cnt) return;
+  cnt.innerHTML = dexSummaryHTML(filterDex());
 }
 function updateDexList(){
   const list = filterDex();
   const el = $('#dexList'); if(!el) return;
-  el.innerHTML = list.map(dexCardHTML).join('') || '<div class="empty" style="grid-column:1/-1">조건에 맞는 포켓몬이 없어요.</div>';
-  const cnt = $('#dexCount'); if(cnt) cnt.innerHTML = '<b>' + list.length + '</b>마리 표시 · 포획 ' + derived.dc + '/1025 · ✦ 이로치 ' + derived.ds;
+  const isList = ui.dex.view === 'list';
+  el.className = 'dexgrid' + (isList ? ' list' : '');
+  el.innerHTML = list.map(isList ? dexRowHTML : dexCardHTML).join('') || '<div class="empty">조건에 맞는 포켓몬이 없어요.</div>';
+  updateDexCount();
+}
+/* 카드 하나·행 하나의 포획 표시만 제자리 갱신 */
+function updateDexItemEl(id){
+  const c = dexCaught(id), s = dexShiny(id);
+  const card = document.querySelector('.dexcard[data-id="' + id + '"]');
+  if(card){
+    card.classList.toggle('caught', c); card.classList.toggle('uncaught', !c);
+    card.classList.remove('just-caught'); void card.offsetWidth; if(c) card.classList.add('just-caught');
+    const marks = card.querySelector('.marks');
+    if(marks) marks.innerHTML = '<span class="mk ball' + (c ? ' on' : ' off') + '">' + pokeballSvg(c, 16) + '</span>' + (s ? '<span class="mk s">✦</span>' : '');
+    const btn = card.querySelector('.dex-card-btn');
+    if(btn) btn.setAttribute('aria-label', '#' + pad4(id) + ' ' + DEXA[id].ko + (c ? ' 포획 해제' : ' 포획 체크'));
+  }
+  const row = document.querySelector('.dexrow[data-id="' + id + '"]');
+  if(row){
+    row.classList.toggle('caught', c); row.classList.toggle('uncaught', !c);
+    const ball = row.querySelector('.dr-ball'); if(ball) ball.innerHTML = pokeballSvg(c, 22);
+    const sEl = row.querySelector('.dr-s'); if(sEl) sEl.style.display = s ? '' : 'none';
+    const btn = row.querySelector('.dex-row-btn');
+    if(btn) btn.setAttribute('aria-label', '#' + pad4(id) + ' ' + DEXA[id].ko + (c ? ' 포획 해제' : ' 포획 체크'));
+  }
+}
+function refreshDexAfterToggle(id){
+  if(ui.dex.uncaught || ui.dex.sort === 'uncaught'){ updateDexList(); return; }
+  updateDexItemEl(id); updateDexCount();
 }
 
 /* ───────── 버전 도감 ───────── */
@@ -859,12 +1073,20 @@ function updateVerList(){
   }).join('') || '<div class="empty">' + (sheet ? '조건에 맞는 포켓몬이 없어요.' : '이 작품은 아직 도감 데이터가 없어요.') + '</div>';
   const cnt = $('#verCount'); if(cnt && sheet) cnt.innerHTML = '<b>' + list.length + '</b>종 표시 · 포획 ' + dg.c + '/' + m.n + ' (' + pctStr(dg.c, m.n) + ') · ✦ 이로치 ' + dg.s;
 }
+function updateVerCount(){
+  const code = ui.game; const sheet = sheetOf(code); const el = $('#verCount'); if(!el || !sheet) return;
+  const m = META_BY[sheet]; const dg = derived.gc[sheet];
+  el.innerHTML = '<b>' + filterVer().length + '</b>종 표시 · 포획 ' + dg.c + '/' + m.n + ' (' + pctStr(dg.c, m.n) + ') · ✦ 이로치 ' + dg.s;
+}
 
 /* ───────── 모달 ───────── */
 let modalCtx = null;
-function modalOpen(html){
+function modalOpen(html, opts){
+  opts = opts || {};
   const root = $('#modalRoot');
-  root.innerHTML = '<div class="mback" data-act="mback"><div class="modal" role="dialog" aria-modal="true">' + html + '</div></div>';
+  const cls = 'modal' + (opts.dir ? (opts.dir < 0 ? ' nav-l' : ' nav-r') : '');
+  const st = opts.tc ? ' style="--tc:' + esc(opts.tc) + '"' : '';
+  root.innerHTML = '<div class="mback" data-act="mback"><div class="' + cls + '"' + st + ' role="dialog" aria-modal="true">' + html + '</div></div>';
   root.classList.add('open');
   document.body.classList.add('modal-open');
   root.scrollTop = 0;
@@ -874,6 +1096,50 @@ function closeModal(){
   root.classList.remove('open'); root.innerHTML = '';
   document.body.classList.remove('modal-open');
   modalCtx = null;
+}
+/* 상세 모달 이전/다음 이동 (버튼 · 키보드 ←→ · 터치 스와이프 공용) */
+function dexModalNav(dir){
+  if(!modalCtx) return;
+  if(modalCtx.type === 'dex'){
+    const nid = modalCtx.id + dir;
+    if(nid < 1 || nid > 1025) return;
+    modalCtx.id = nid; renderDexModal(dir);
+  } else if(modalCtx.type === 'row'){
+    const sheet = sheetOf(modalCtx.code) || modalCtx.code;
+    const ni = modalCtx.i + dir;
+    if(!ROWS[sheet] || ni < 0 || ni >= ROWS[sheet].length) return;
+    modalCtx.i = ni; renderRowModal(dir);
+  }
+}
+function dexNavRowHTML(id, extra){
+  const prev = id > 1 ? DEXA[id - 1] : null, next = id < 1025 ? DEXA[id + 1] : null;
+  return '<div class="mnav-row' + (extra ? ' ' + extra : '') + '">' +
+    '<button type="button" class="mnav prev" data-act="dex-nav" data-dir="-1" data-id="' + (id - 1) + '"' + (prev ? '' : ' disabled') + ' aria-label="이전 ' + (prev ? '#' + pad4(prev.id) + ' ' + esc(prev.ko) : '없음') + '">' +
+      '<span class="mnav-ar" aria-hidden="true">←</span>' +
+      '<span class="mnav-tx"><span class="mnav-lab">이전</span><span class="mnav-nm">' + (prev ? '#' + pad4(prev.id) + ' ' + esc(prev.ko) : '없음') + '</span></span>' +
+    '</button>' +
+    '<span class="mnav-pos" title="좌우 스와이프 · 방향키로 이동"><b>#' + pad4(id) + '</b><small>/ 1025</small></span>' +
+    '<button type="button" class="mnav next" data-act="dex-nav" data-dir="1" data-id="' + (id + 1) + '"' + (next ? '' : ' disabled') + ' aria-label="다음 ' + (next ? '#' + pad4(next.id) + ' ' + esc(next.ko) : '없음') + '">' +
+      '<span class="mnav-tx"><span class="mnav-lab">다음</span><span class="mnav-nm">' + (next ? '#' + pad4(next.id) + ' ' + esc(next.ko) : '없음') + '</span></span>' +
+      '<span class="mnav-ar" aria-hidden="true">→</span>' +
+    '</button>' +
+  '</div>';
+}
+function rowNavRowHTML(code, i, extra){
+  const sheet = sheetOf(code) || code; const rows = ROWS[sheet] || [];
+  const prev = i > 0 && rows[i - 1] ? DEXA[rows[i - 1].nat] : null;
+  const next = i < rows.length - 1 && rows[i + 1] ? DEXA[rows[i + 1].nat] : null;
+  return '<div class="mnav-row' + (extra ? ' ' + extra : '') + '">' +
+    '<button type="button" class="mnav prev" data-act="row-nav" data-g="' + code + '" data-i="' + (i - 1) + '"' + (prev ? '' : ' disabled') + ' aria-label="이전 ' + (prev ? '#' + pad4(prev.id) + ' ' + esc(prev.ko) : '없음') + '">' +
+      '<span class="mnav-ar" aria-hidden="true">←</span>' +
+      '<span class="mnav-tx"><span class="mnav-lab">이전</span><span class="mnav-nm">' + (prev ? '#' + pad4(prev.id) + ' ' + esc(prev.ko) : '없음') + '</span></span>' +
+    '</button>' +
+    '<span class="mnav-pos" title="좌우 스와이프 · 방향키로 이동"><b>' + (i + 1) + '</b><small>/ ' + rows.length + '</small></span>' +
+    '<button type="button" class="mnav next" data-act="row-nav" data-g="' + code + '" data-i="' + (i + 1) + '"' + (next ? '' : ' disabled') + ' aria-label="다음 ' + (next ? '#' + pad4(next.id) + ' ' + esc(next.ko) : '없음') + '">' +
+      '<span class="mnav-tx"><span class="mnav-lab">다음</span><span class="mnav-nm">' + (next ? '#' + pad4(next.id) + ' ' + esc(next.ko) : '없음') + '</span></span>' +
+      '<span class="mnav-ar" aria-hidden="true">→</span>' +
+    '</button>' +
+  '</div>';
 }
 
 function shortCond(c){
@@ -1000,9 +1266,10 @@ function dexLoreHTML(id, d){
 }
 
 function openDexModal(id, shiny){ modalCtx = {type:'dex', id:id, shiny:!!shiny}; renderDexModal(); }
-function renderDexModal(){
+function renderDexModal(dir){
   if(!modalCtx || modalCtx.type !== 'dex') return;
   const id = modalCtx.id; const d = DEXA[id];
+  const tc = TCOL[d.t1] || '#D9B27C';
   const c = dexCaught(id), s = dexShiny(id);
   const manC = !!(dexManual[id] & 1);
   const gcCodes = [], gsCodes = [];
@@ -1029,10 +1296,11 @@ function renderDexModal(){
   const html = '<div class="mhandle"></div>' +
   '<button type="button" class="mclose-x" data-act="mclose" aria-label="닫기">×</button>' +
   '<div class="mhead">' +
-    '<div class="pix muted small">#' + String(id).padStart(4, '0') + ' · ' + d.gen + '세대 · ' + esc(d.cls) + '</div>' +
+    '<div class="pix muted small">#' + pad4(id) + ' · ' + d.gen + '세대 · ' + esc(d.cls) + '</div>' +
     '<div class="mname">' + esc(d.ko) + ' <span class="men-inline">' + esc(d.en) + '</span></div>' +
     '<div class="typelist" style="margin-top:6px">' + tpill(d.t1) + tpill(d.t2) + '</div>' +
   '</div>' +
+  dexNavRowHTML(id, 'top') +
   '<div class="spr-duo">' +
     '<div class="spr-col' + (c ? ' on' : '') + '">' +
       '<div class="spr-stage">' + spr(id, false, 88) + '</div>' +
@@ -1050,15 +1318,12 @@ function renderDexModal(){
   dexLoreHTML(id, d) +
   '<div class="msec"><h4>버전별 획득 경로 (18개 도감 시트)</h4><div class="gloc">' + (gl.join('') || '<div class="empty">수록된 게임이 없어요.</div>') + '</div></div>' +
   '<div class="msec"><h4>비전기술(필드기술)로 배우는 게임</h4>' + (hmLines.join('') || '<div class="hmline">비전기술로 배우는 게임이 없어요.</div>') + '</div>' +
-  '<div class="mnav-row">' +
-    '<button type="button" class="mnav" data-act="dex-nav" data-id="' + (id - 1) + '"' + (id <= 1 ? ' disabled' : '') + '>‹ ' + (id > 1 ? esc(DEXA[id - 1].ko) : '이전') + '</button>' +
-    '<button type="button" class="mnav" data-act="dex-nav" data-id="' + (id + 1) + '"' + (id >= 1025 ? ' disabled' : '') + '>' + (id < 1025 ? esc(DEXA[id + 1].ko) : '다음') + ' ›</button>' +
-  '</div>';
-  modalOpen(html);
+  dexNavRowHTML(id, 'bottom');
+  modalOpen(html, {dir: dir, tc: tc});
 }
 
 function openRowModal(code, i, shiny){ modalCtx = {type:'row', code:code, i:i, shiny:!!shiny}; renderRowModal(); }
-function renderRowModal(){
+function renderRowModal(dir){
   if(!modalCtx || modalCtx.type !== 'row') return;
   const vcode = modalCtx.code, i = modalCtx.i;
   const sheet = sheetOf(vcode) || vcode;
@@ -1078,13 +1343,15 @@ function renderRowModal(){
   if(row.level) meta.push('레벨: ' + esc(row.level));
   if(row.rate) meta.push('출현률: ' + esc(row.rate));
   if(row.summary && !(row.locs && row.locs.length)) meta.push('출현 장소: ' + esc(row.summary));
+  const tc = TCOL[d.t1] || '#D9B27C';
   const html = '<div class="mhandle"></div>' +
   '<button type="button" class="mclose-x" data-act="mclose" aria-label="닫기">×</button>' +
   '<div class="mhead">' +
-    '<div class="pix muted small">' + esc(versionName(vcode)) + ' · 지방 #' + row.local + ' · 전국 #' + String(row.nat).padStart(4, '0') + '</div>' +
+    '<div class="pix muted small">' + esc(versionName(vcode)) + ' · 지방 #' + row.local + ' · 전국 #' + pad4(row.nat) + '</div>' +
     '<div class="mname">' + esc(d.ko) + ' <span class="men-inline">' + esc(d.en) + '</span></div>' +
     '<div class="typelist" style="margin-top:6px">' + tpill(d.t1) + tpill(d.t2) + ' ' + kindBadge(row.kind) + (row.subdex ? ' <span class="kbadge">' + esc(row.subdex) + '</span>' : '') + '</div>' +
   '</div>' +
+  rowNavRowHTML(vcode, i, 'top') +
   '<div class="spr-duo">' +
     '<div class="spr-col' + (c ? ' on' : '') + '">' +
       '<div class="spr-stage">' + spr(row.nat, false, 88) + '</div>' +
@@ -1103,12 +1370,8 @@ function renderRowModal(){
     '<button type="button" class="btn sm teal grow" data-act="add-party" data-g="' + vcode + '" data-id="' + row.nat + '"' + (inParty ? ' disabled' : '') + '>' + (inParty ? '이미 플레이 멤버' : '플레이 멤버에 추가') + '</button>' +
     '<button type="button" class="btn sm grow" data-act="open-dex" data-id="' + row.nat + '">전국도감에서 보기</button>' +
   '</div>' +
-  '<div class="mnav-row">' +
-    '<button type="button" class="mnav" data-act="row-nav" data-g="' + vcode + '" data-i="' + (i - 1) + '"' + (i <= 0 ? ' disabled' : '') + '>‹ ' + (i > 0 ? esc(DEXA[ROWS[sheet][i - 1].nat].ko) : '이전') + '</button>' +
-    '<button type="button" class="mnav" data-act="row-nav" data-g="' + vcode + '" data-i="' + (i + 1) + '"' + (i >= ROWS[sheet].length - 1 ? ' disabled' : '') + '>' + (i < ROWS[sheet].length - 1 ? esc(DEXA[ROWS[sheet][i + 1].nat].ko) : '다음') + ' ›</button>' +
-  '</div>';
-  modalOpen(html);
-  const modalEl = $('#modalRoot .modal'); if(modalEl) modalEl.scrollTop = 0;
+  rowNavRowHTML(vcode, i, 'bottom');
+  modalOpen(html, {dir: dir, tc: tc});
 }
 
 function hofCovHTML(code){
@@ -1176,7 +1439,7 @@ function applyRecParty(code, kind){
   st.party = [0,1,2,3,4,5].map(function(i){ const mm = rec.m[i]; return {id: mm ? mm[0] : null, nick:'', shiny:false}; });
   userParty[code] = true;
   saveHof(code); pendingLoad = null;
-  toast(rec.title + ' 6마리를 플레이 멤버에 담았어요');
+  toast(rec.title + ' ' + rec.m.length + '마리를 플레이 멤버에 담았어요');
 }
 function hofHTML(){
   const code = VER_BY[ui.game] ? ui.game : 'R'; const v = VER_BY[code]; const g = v.group; const st = hofState[code];
@@ -1713,14 +1976,18 @@ function renderApp(){
   const onChip = v.querySelector('.chips.scroll .chip.on');
   if(onChip && onChip.parentElement && onChip.parentElement.clientWidth){ const box = onChip.parentElement; box.scrollLeft = Math.max(0, onChip.offsetLeft - (box.clientWidth - onChip.offsetWidth) / 2); }
   tickDday();
+  syncTopbarH();
 }
 function setTab(tab){
   ui.tab = tab; saveUi(); renderApp(); window.scrollTo(0, 0);
 }
 function refreshModalIfOpen(){
   if(!modalCtx) return;
+  const mEl = $('#modalRoot .modal'); const st = mEl ? mEl.scrollTop : 0;
   if(modalCtx.type === 'dex') renderDexModal();
   else if(modalCtx.type === 'row') renderRowModal();
+  else return;
+  const m2 = $('#modalRoot .modal'); if(m2) m2.scrollTop = st;
 }
 
 /* ───────── 이벤트 ───────── */
@@ -1777,16 +2044,25 @@ document.addEventListener('click', function(e){
 
     /* 도감 */
     case 'dex-gen': ui.dex.gen = t.dataset.v; saveUi(); renderApp(); return;
+    case 'dex-view': {
+      const v = t.dataset.v === 'list' ? 'list' : 'grid';
+      if(ui.dex.view !== v){ ui.dex.view = v; saveUi(); renderApp(); }
+      return;
+    }
     case 'dex-uncaught': ui.dex.uncaught = !ui.dex.uncaught; saveUi(); renderApp(); return;
     case 'dex-shiny': ui.dex.shiny = !ui.dex.shiny; saveUi(); renderApp(); return;
     case 'dex-regional': ui.dex.regional = !ui.dex.regional; saveUi(); renderApp(); return;
     case 'reg-caught': {
       const rk = t.dataset.key; if(!rk) return;
-      const on = !regCaught(rk); setRegCaught(rk, on);
+      const rf = REG_BY_KEY[rk];
+      const before = regCaught(rk); const on = !before;
+      setRegCaught(rk, on);
       t.classList.toggle('on', on); t.setAttribute('aria-pressed', on); t.innerHTML = pokeballSvg(on, 20);
       const rcard = t.closest('.reg-card'); if(rcard) rcard.classList.toggle('caught', on);
-      const rf = REG_BY_KEY[rk];
-      if(rf) toast(DEXA[rf.id].ko + ' ' + rf.form + (on ? ' 포획!' : ' 포획 해제'));
+      toastUndo(((rf ? DEXA[rf.id].ko + ' ' + rf.form : rk) + (on ? ' 포획됨' : ' 포획 해제됨')), function(){
+        setRegCaught(rk, before);
+        refreshModalIfOpen();
+      });
       return;
     }
     case 'pick-scope': {
@@ -1801,50 +2077,53 @@ document.addEventListener('click', function(e){
     case 'dex-quick-caught': {
       const id = +t.dataset.id; const before = dexCaught(id);
       toggleDexBit(id, 1); recompute();
-      const card = t.closest('.dexcard');
       const nowCaught = dexCaught(id);
-      if(card){
-        card.classList.toggle('caught', nowCaught);
-        card.classList.toggle('uncaught', !nowCaught);
-        card.classList.remove('just-caught'); void card.offsetWidth;
-        if(nowCaught) card.classList.add('just-caught');
-        const marks = card.querySelector('.marks');
-        if(marks) marks.innerHTML = '<span class="mk ball' + (nowCaught ? ' on' : ' off') + '">' + pokeballSvg(nowCaught, 16) + '</span>' + (dexShiny(id) ? '<span class="mk s">✦</span>' : '');
-      }
-      t.setAttribute('aria-label', '#' + id + ' ' + DEXA[id].ko + (nowCaught ? ' 포획 해제' : ' 바로 포획'));
       updateHeader();
-      const cnt = $('#dexCount'); if(cnt) cnt.innerHTML = '<b>' + filterDex().length + '</b>마리 표시 · 포획 ' + derived.dc + '/1025 · ✦ 이로치 ' + derived.ds;
-      toast('#' + String(id).padStart(4,'0') + ' ' + DEXA[id].ko + (nowCaught ? ' 포획!' : ' 포획 해제'));
+      refreshDexAfterToggle(id);
+      toastUndo('#' + pad4(id) + ' ' + DEXA[id].ko + (nowCaught ? ' 포획됨' : ' 포획 해제됨'), function(){
+        if(dexCaught(id) === before) return;
+        toggleDexBit(id, 1); recompute(); updateHeader(); refreshDexAfterToggle(id);
+      });
       return;
     }
     case 'dex-open': openDexModal(+t.dataset.id); return;
     case 'dex-nav': {
       const nid = +t.dataset.id;
-      if(nid >= 1 && nid <= 1025){ modalCtx.id = nid; renderDexModal(); }
+      if(nid >= 1 && nid <= 1025 && modalCtx && modalCtx.type === 'dex'){
+        const dir = nid > modalCtx.id ? 1 : -1;
+        modalCtx.id = nid; renderDexModal(dir);
+      }
       return;
     }
     case 'row-nav': {
       const code = t.dataset.g; const ni = +t.dataset.i; const rowSheet = sheetOf(code) || code;
-      if(ROWS[rowSheet] && ni >= 0 && ni < ROWS[rowSheet].length){ modalCtx.i = ni; renderRowModal(); }
+      if(ROWS[rowSheet] && ni >= 0 && ni < ROWS[rowSheet].length && modalCtx && modalCtx.type === 'row'){
+        const dir = ni > modalCtx.i ? 1 : -1;
+        modalCtx.i = ni; renderRowModal(dir);
+      }
       return;
     }
     case 'modal-shiny': if(modalCtx){ modalCtx.shiny = !modalCtx.shiny; refreshModalIfOpen(); } return;
     case 'dex-caught': {
-      const id = +t.dataset.id;
+      const id = +t.dataset.id; const before = dexCaught(id);
       toggleDexBit(id, 1); recompute();
-      const card = document.querySelector('.dexcard[data-id="' + id + '"]');
       const nowC = dexCaught(id);
-      if(card){
-        card.classList.toggle('caught', nowC);
-        const marks = card.querySelector('.marks');
-        if(marks) marks.innerHTML = (nowC ? '<span class="mk c">✓</span>' : '') + (dexShiny(id) ? '<span class="mk s">✦</span>' : '');
-      }
-      updateHeader(); refreshModalIfOpen(); return;
+      updateHeader(); refreshDexAfterToggle(id); refreshModalIfOpen();
+      toastUndo('#' + pad4(id) + ' ' + DEXA[id].ko + (nowC ? ' 포획됨' : ' 포획 해제됨'), function(){
+        if(dexCaught(id) === before) return;
+        toggleDexBit(id, 1); recompute(); updateHeader(); refreshDexAfterToggle(id); refreshModalIfOpen();
+      });
+      return;
     }
     case 'dex-shiny-t': {
       const id = +t.dataset.id; const before = dexShiny(id);
       if(before && !(dexManual[id] & 2) && derived.anyShiny[id]){ toast('게임 이로치 체크에서 포획됨'); return; }
-      toggleDexBit(id, 2); recompute(); renderApp(); refreshModalIfOpen(); return;
+      toggleDexBit(id, 2); recompute(); updateHeader(); renderApp(); refreshModalIfOpen();
+      toastUndo('#' + pad4(id) + ' ' + DEXA[id].ko + ' 이로치 ' + (dexShiny(id) ? '포획됨' : '포획 해제됨'), function(){
+        if(dexShiny(id) === before) return;
+        toggleDexBit(id, 2); recompute(); updateHeader(); renderApp(); refreshModalIfOpen();
+      });
+      return;
     }
     case 'go-ver-row': {
       const code = t.dataset.g; const id = +t.dataset.id; const d = DEXA[id];
@@ -1875,7 +2154,8 @@ document.addEventListener('click', function(e){
     case 'ver-shiny': ui.ver.shiny = !ui.ver.shiny; saveUi(); renderApp(); return;
     case 'row-open': openRowModal(t.dataset.g, +t.dataset.i); return;
     case 'g-caught': {
-      const code = sheetOf(t.dataset.g) || t.dataset.g, i = +t.dataset.i; const on = !(gameState[code][i] & 1);
+      const code = sheetOf(t.dataset.g) || t.dataset.g, i = +t.dataset.i;
+      const before = !!(gameState[code][i] & 1); const on = !before;
       setGameBit(code, i, 1, on); recompute();
       const rowEl = t.closest('.vrow');
       if(rowEl){
@@ -1884,28 +2164,42 @@ document.addEventListener('click', function(e){
         const btn = rowEl.querySelector('.tgl.ball-tgl');
         if(btn){ btn.classList.toggle('on', on); btn.setAttribute('aria-pressed', on); btn.innerHTML = pokeballSvg(on, 22); }
       }
-      const m = META_BY[code], dg = derived.gc[code];
-      const cnt = $('#verCount'); if(cnt && m && dg) cnt.innerHTML = '<b>' + filterVer().length + '</b>종 표시 · 포획 ' + dg.c + '/' + m.n + ' (' + pctStr(dg.c, m.n) + ') · ✦ 이로치 ' + dg.s;
       updateHeader();
+      if(ui.ver.uncaught && on) updateVerList(); else updateVerCount();
+      const nm = DEXA[ROWS[code][i].nat].ko;
+      toastUndo(nm + (on ? ' 포획됨' : ' 포획 해제됨'), function(){
+        if(!!(gameState[code][i] & 1) !== before){ setGameBit(code, i, 1, before); recompute(); }
+        updateHeader();
+        if(ui.tab === 'ver') updateVerList(); else updateVerCount();
+        if(modalCtx && modalCtx.type === 'row') refreshModalIfOpen();
+      });
       return;
     }
     case 'g-shiny': {
-      const code = sheetOf(t.dataset.g) || t.dataset.g, i = +t.dataset.i; const on = !(gameState[code][i] & 2);
+      const code = sheetOf(t.dataset.g) || t.dataset.g, i = +t.dataset.i;
+      const before = !!(gameState[code][i] & 2); const on = !before;
       setGameBit(code, i, 2, on); recompute();
       const rowEl = t.closest('.vrow');
       if(rowEl){
         const btn = rowEl.querySelector('.tgl.shiny');
         if(btn){ btn.classList.toggle('on', on); btn.setAttribute('aria-pressed', on); }
       }
-      const m = META_BY[code], dg = derived.gc[code];
-      const cnt = $('#verCount'); if(cnt && m && dg) cnt.innerHTML = '<b>' + filterVer().length + '</b>종 표시 · 포획 ' + dg.c + '/' + m.n + ' (' + pctStr(dg.c, m.n) + ') · ✦ 이로치 ' + dg.s;
       updateHeader();
+      if(ui.ver.shiny && !on) updateVerList(); else updateVerCount();
+      const nm = DEXA[ROWS[code][i].nat].ko;
+      toastUndo(nm + ' 이로치 ' + (on ? '포획됨' : '포획 해제됨'), function(){
+        if(!!(gameState[code][i] & 2) !== before){ setGameBit(code, i, 2, before); recompute(); }
+        updateHeader();
+        if(ui.tab === 'ver') updateVerList(); else updateVerCount();
+        if(modalCtx && modalCtx.type === 'row') refreshModalIfOpen();
+      });
       return;
     }
     case 'g-evolve': {
       const code = sheetOf(t.dataset.g) || t.dataset.g, i = +t.dataset.i, nextNat = +t.dataset.next;
       const targetRow = ROW_BY_NAT[code] && ROW_BY_NAT[code].get(nextNat);
       if(!targetRow) return;
+      const tgtBefore = !!(gameState[code][targetRow.i] & 1);
       setGameBit(code, targetRow.i, 1, true); recompute();
       const tgtEl = document.querySelector('.vrow[data-row-i="' + targetRow.i + '"]');
       if(tgtEl){
@@ -1914,23 +2208,34 @@ document.addEventListener('click', function(e){
         const btn = tgtEl.querySelector('.tgl.ball-tgl');
         if(btn){ btn.classList.add('on'); btn.setAttribute('aria-pressed', 'true'); btn.innerHTML = pokeballSvg(true, 22); }
       }
-      const m = META_BY[code], dg = derived.gc[code];
-      const cnt = $('#verCount'); if(cnt && m && dg) cnt.innerHTML = '<b>' + filterVer().length + '</b>종 표시 · 포획 ' + dg.c + '/' + m.n + ' (' + pctStr(dg.c, m.n) + ') · ✦ 이로치 ' + dg.s;
-      updateHeader();
+      updateHeader(); updateVerCount();
       const curNat = ROWS[code][i].nat;
-      toast(DEXA[curNat].ko + ' → ' + DEXA[nextNat].ko + ' 진화 포획!');
+      toastUndo(DEXA[curNat].ko + ' → ' + DEXA[nextNat].ko + ' 진화 포획됨', function(){
+        if(!!(gameState[code][targetRow.i] & 1) !== tgtBefore){ setGameBit(code, targetRow.i, 1, tgtBefore); recompute(); }
+        updateHeader(); if(ui.tab === 'ver') updateVerList(); else updateVerCount();
+      });
       return;
     }
     case 'row-caught': {
-      const code = sheetOf(t.dataset.g) || t.dataset.g, i = +t.dataset.i; const on = !(gameState[code][i] & 1);
+      const code = sheetOf(t.dataset.g) || t.dataset.g, i = +t.dataset.i;
+      const before = !!(gameState[code][i] & 1); const on = !before;
       setGameBit(code, i, 1, on); recompute();
       const rowEl = document.querySelector('.vrow[data-row-i="' + i + '"]');
       if(rowEl){
         rowEl.classList.toggle('caught', on);
+        rowEl.classList.toggle('uncaught', !on);
         const btn = rowEl.querySelector('.tgl:not(.shiny):not(.evo-btn)');
-        if(btn){ btn.classList.toggle('on', on); btn.setAttribute('aria-pressed', on); }
+        if(btn){ btn.classList.toggle('on', on); btn.setAttribute('aria-pressed', on); btn.innerHTML = pokeballSvg(on, 22); }
       }
-      updateHeader(); refreshModalIfOpen(); return;
+      updateHeader(); updateVerCount(); refreshModalIfOpen();
+      const nm = DEXA[ROWS[code][i].nat].ko;
+      toastUndo(nm + (on ? ' 포획됨' : ' 포획 해제됨'), function(){
+        if(!!(gameState[code][i] & 1) !== before){ setGameBit(code, i, 1, before); recompute(); }
+        updateHeader();
+        if(ui.tab === 'ver') updateVerList(); else updateVerCount();
+        refreshModalIfOpen();
+      });
+      return;
     }
     case 'row-shiny': {
       const code = sheetOf(t.dataset.g) || t.dataset.g, i = +t.dataset.i; const on = !(gameState[code][i] & 2);
@@ -2026,6 +2331,7 @@ document.addEventListener('click', function(e){
 document.addEventListener('change', function(e){
   const t = e.target;
   if(t.dataset && t.dataset.sel === 'dex-type'){ ui.dex.type = t.value; saveUi(); renderApp(); }
+  else if(t.dataset && t.dataset.sel === 'dex-sort'){ ui.dex.sort = t.value; saveUi(); updateDexList(); }
   else if(t.dataset && t.dataset.sel === 'ver-kind'){ ui.ver.kind = t.value; saveUi(); updateVerList(); }
   else if(t.id === 'impFile'){ handleImportFile(t.files && t.files[0]); t.value = ''; }
 });
@@ -2050,6 +2356,10 @@ document.addEventListener('keydown', function(e){
     return;
   }
   if(e.key === 'Escape'){ closeModal(); return; }
+  if((e.key === 'ArrowLeft' || e.key === 'ArrowRight') && modalCtx && (modalCtx.type === 'dex' || modalCtx.type === 'row')){
+    if(e.target && e.target.closest && e.target.closest('input, select, textarea')) return;
+    e.preventDefault(); dexModalNav(e.key === 'ArrowLeft' ? -1 : 1); return;
+  }
   if((e.key === 'Enter' || e.key === ' ') && e.target && e.target.classList && e.target.classList.contains('chkitem')){
     e.preventDefault(); e.target.click();
   }
@@ -2387,7 +2697,7 @@ function syncRefresh(){
   window.PK_SYNC_AUTOSTART();
 }
 window.PK_APP = {
-  version: '2.2.0',
+  version: '2.3.0',
   repo: (window.PK_CONFIG && window.PK_CONFIG.repo) || 'sdhokor/pokedex',
   pagesUrl: (window.PK_CONFIG && window.PK_CONFIG.pagesUrl) || 'https://sdhokor.github.io/pokedex/',
   storageKeys: STORAGE_KEYS,
@@ -2400,12 +2710,59 @@ window.PK_APP = {
   pin: PinGate.api()
 };
 
+/* ───────── v9: 실행 취소 토스트 · 맨 위로 버튼 · 상세 모달 스와이프 ───────── */
+function syncTopbarH(){
+  const tb = $('#topbar'); if(!tb) return;
+  const h = Math.round(tb.getBoundingClientRect().height);
+  if(h > 0) document.documentElement.style.setProperty('--topbar-h', h + 'px');
+}
+function initV9UI(){
+  const tEl = $('#toast');
+  if(tEl) tEl.addEventListener('click', function(e){
+    if(e.target && e.target.closest && e.target.closest('.toast-act')) e.stopPropagation();
+    runToastUndo();
+  });
+  const btnTop = $('#btnTop');
+  let topShown = false;
+  const onScroll = function(){
+    const show = window.scrollY > 520;
+    if(show !== topShown){ topShown = show; if(btnTop) btnTop.classList.toggle('show', show); }
+  };
+  window.addEventListener('scroll', onScroll, {passive:true});
+  if(btnTop) btnTop.addEventListener('click', function(){
+    const reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    window.scrollTo({top:0, behavior: reduce ? 'auto' : 'smooth'});
+  });
+  window.addEventListener('resize', syncTopbarH);
+  syncTopbarH();
+  /* 상세 모달 좌우 스와이프 */
+  const root = $('#modalRoot'); if(!root) return;
+  let sx = 0, sy = 0, st = 0, armed = false;
+  root.addEventListener('touchstart', function(e){
+    armed = false;
+    if(!modalCtx || (modalCtx.type !== 'dex' && modalCtx.type !== 'row')) return;
+    if(!e.touches || e.touches.length !== 1) return;
+    const tg = e.target;
+    if(tg && tg.closest && tg.closest('.evoline, .chips, input, select, textarea, .lore-namu, .spawnlist')) return;
+    armed = true; sx = e.touches[0].clientX; sy = e.touches[0].clientY; st = Date.now();
+  }, {passive:true});
+  root.addEventListener('touchend', function(e){
+    if(!armed) return; armed = false;
+    const t = e.changedTouches && e.changedTouches[0]; if(!t) return;
+    const dx = t.clientX - sx, dy = t.clientY - sy;
+    if(Date.now() - st > 900) return;
+    if(Math.abs(dx) < 56 || Math.abs(dx) < Math.abs(dy) * 1.4) return;
+    dexModalNav(dx < 0 ? 1 : -1);
+  }, {passive:true});
+}
+
 /* ───────── 시작 ───────── */
 loadUi();
 initState();
 recompute();
 $('#btnDday').addEventListener('click', function(){ ui.tab = 'check'; ui.check.sub = 'bank'; saveUi(); renderApp(); window.scrollTo(0, 0); });
 $('#btnBackup').addEventListener('click', openBackup);
+initV9UI();
 renderApp();
 syncRefresh();
 PinGate.boot();

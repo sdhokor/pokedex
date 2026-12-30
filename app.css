@@ -1238,3 +1238,172 @@ details.movedet .nm{font-weight:700; font-size:14px}
 .pin-state .pin-pill{font-size:10.5px; font-weight:700; padding:2px 8px; border-radius:999px; border:1px solid var(--line2); color:var(--muted)}
 .pin-state .pin-pill.on{color:var(--accent); border-color:rgba(217,178,124,.45); background:var(--accent-soft)}
 .pin-actions{display:flex; flex-wrap:wrap; gap:8px}
+
+/* ═════════ v9 UX·디자인 업그레이드 (2026-12-31) ═════════
+   · 도감 그리드↔리스트 전환 · 정렬 · 남은 수 요약 배지(sticky)
+   · 상세 모달 이전/다음(위·아래) + 스와이프/방향키 · 타입 포인트 컬러
+   · 실행 취소 토스트 · 플레이 멤버 타입 상성 분석 카드 · 맨 위로 버튼 */
+
+/* ── 타입 배지 통일 (색은 app.js TCOL, 대비 4.5:1 이상) ── */
+.tpill{font-size:10.5px; line-height:1.15; padding:3px 6px; border-radius:4px; letter-spacing:-.01em; font-weight:700}
+
+/* ── 도감 요약 배지 + 보기 전환 (sticky) ── */
+.dex-sumrow{
+  position:sticky; top:var(--topbar-h, 64px); z-index:30;
+  display:flex; align-items:flex-start; gap:10px;
+  margin:0 -16px 8px; padding:8px 16px 7px;
+  background:rgba(10,10,12,.93);
+  backdrop-filter:saturate(140%) blur(14px); -webkit-backdrop-filter:saturate(140%) blur(14px);
+  border-bottom:1px solid var(--line);
+}
+@media (min-width:760px){ .dex-sumrow{margin:0 -24px 8px; padding:8px 24px 7px} }
+.dex-sumrow .count-line{flex:1; min-width:0; margin:0}
+.ds-main{display:flex; align-items:baseline; flex-wrap:wrap; column-gap:4px; font-size:12px; color:var(--muted); line-height:1.3}
+.ds-main b{color:var(--ink); font-weight:800; font-size:14px; letter-spacing:-.01em}
+.ds-k{font-size:10.5px; color:var(--faint); margin-right:1px}
+.ds-sep{color:var(--faint); margin:0 1px}
+.ds-remain{font-size:11.5px; color:var(--ink2); margin-left:2px}
+.ds-remain b{color:var(--accent); font-size:13px}
+.ds-sub{font-size:10.5px; color:var(--muted); margin-top:2px}
+.ds-bar{height:3px; margin-top:6px}
+.viewseg{display:flex; flex:0 0 auto; border:1px solid var(--line2); border-radius:8px; overflow:hidden; background:var(--bg2)}
+.vs-btn{width:46px; height:44px; display:flex; align-items:center; justify-content:center; color:var(--muted); border-radius:0}
+.vs-btn + .vs-btn{border-left:1px solid var(--line2)}
+.vs-btn.on{background:var(--accent); color:var(--accent-ink)}
+@media (hover:hover) and (pointer:fine){ .vs-btn:not(.on):hover{color:var(--ink); background:var(--card2)} }
+.tap-hint{margin:0 2px 8px}
+
+/* ── 도감 리스트 뷰 ── */
+.dexgrid .empty{grid-column:1/-1}
+.dexgrid.list{display:flex; flex-direction:column; gap:6px}
+.dexrow{
+  display:flex; align-items:stretch; min-width:0;
+  border:1.5px dashed rgba(255,255,255,.16); border-left:4px solid rgba(255,255,255,.1);
+  border-radius:10px; background:var(--card); overflow:hidden;
+  content-visibility:auto; contain-intrinsic-size:auto 58px;
+  transition:border-color .18s ease, background-color .18s ease;
+}
+.dexrow.caught{
+  border:1.5px solid #4ADE80; border-left:4px solid #22C55E;
+  background:linear-gradient(90deg, rgba(74,222,128,.12), var(--card) 58%);
+}
+.dexrow.shinyc{border-color:#FBBF24}
+.dexrow.caught.shinyc{border-left-color:#FBBF24}
+.dex-row-btn{flex:1 1 auto; min-width:0; display:flex; align-items:center; gap:9px; padding:7px 6px 7px 9px; min-height:58px; text-align:left; color:inherit}
+.dex-row-btn:active{background:rgba(255,255,255,.05)}
+.dr-spr{flex:0 0 44px; width:44px; height:44px; display:flex; align-items:center; justify-content:center}
+.dexrow.uncaught .dr-spr .spr{opacity:.84}
+.dr-info{flex:1 1 auto; min-width:0; display:flex; flex-direction:column; gap:3px; align-items:flex-start}
+.dr-l1{display:flex; align-items:center; gap:5px; min-width:0; max-width:100%}
+.dr-no{flex:0 0 auto; font-size:10px; font-weight:600; color:var(--faint); letter-spacing:.02em}
+.dr-nm{font-size:14px; font-weight:700; letter-spacing:-.015em; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; min-width:0}
+.dr-s{flex:0 0 auto; font-size:11px; color:var(--gold); font-weight:700}
+.dr-ty{display:flex; gap:3px; flex-wrap:wrap}
+.dr-ball{flex:0 0 auto; width:30px; display:flex; align-items:center; justify-content:center}
+.dex-mag.dr-mag{
+  position:static; flex:0 0 44px; width:44px; height:auto; min-height:44px; border:none; border-left:1px solid var(--line);
+  border-radius:0; background:transparent; color:var(--muted); display:flex; align-items:center; justify-content:center;
+}
+.dexrow .dex-mag.dr-mag:active{background:rgba(255,255,255,.05); transform:none}
+#view.view-enter .dexrow{animation:dexPop .28s cubic-bezier(.22,1,.36,1) both}
+
+/* ── 상세 모달: 위·아래 이전/다음 + 타입 포인트 컬러 ── */
+.modal{--tc:#D9B27C}
+.mnav-row{display:flex; align-items:stretch; gap:8px; margin-top:14px; padding-top:12px; border-top:1px solid var(--line)}
+.mnav-row.top{margin-top:10px; padding-top:0; padding-bottom:12px; border-top:none; border-bottom:1px solid var(--line)}
+.mnav{flex:1 1 0; min-width:0; min-height:48px; padding:5px 10px; border-radius:9px; border:1px solid var(--line2); background:var(--bg2); font-size:12.5px; font-weight:600; color:var(--ink); display:flex; align-items:center; gap:8px; text-align:left}
+.mnav.next{justify-content:flex-end; text-align:right}
+.mnav-ar{flex:0 0 auto; color:var(--accent); font-size:15px; line-height:1; font-weight:700}
+.mnav-tx{display:flex; flex-direction:column; min-width:0; line-height:1.25; flex:1 1 auto}
+.mnav.next .mnav-tx{align-items:flex-end}
+.mnav-lab{font-size:9.5px; font-weight:700; color:var(--faint); letter-spacing:.04em}
+.mnav-nm{font-size:12px; font-weight:700; color:var(--ink); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:100%}
+.mnav:disabled{opacity:.32}
+.mnav-pos{flex:0 0 auto; display:flex; flex-direction:column; align-items:center; justify-content:center; min-width:54px; padding:0 2px; line-height:1.15}
+.mnav-pos b{font-size:12px; font-weight:800; color:var(--accent); letter-spacing:0}
+.mnav-pos small{font-size:9.5px; color:var(--faint)}
+@media (hover:hover) and (pointer:fine){ .mnav:not(:disabled):hover{border-color:rgba(217,178,124,.55); background:var(--card2)} }
+
+.modal .spr-col:not(.on){border-color:color-mix(in srgb, var(--tc) 32%, var(--line)); background:radial-gradient(120% 95% at 50% 10%, color-mix(in srgb, var(--tc) 17%, transparent), transparent 70%), var(--bg2)}
+.modal .spr-col.shiny:not(.on){border-color:color-mix(in srgb, var(--gold) 34%, var(--line))}
+.modal .mhead .mname{font-size:23px; letter-spacing:-.035em}
+.modal .msec{margin-top:18px}
+.modal .msec h4{display:flex; align-items:center; gap:8px; font-size:11.5px; font-weight:700; color:var(--ink2); letter-spacing:.02em; margin-bottom:8px}
+.modal .msec h4::after{content:""; flex:1; height:1px; background:var(--line)}
+.modal .msec .evoline{padding:8px 8px 6px; border:1px solid var(--line); border-radius:10px; background:var(--bg2)}
+.modal .evo-step .evo.cur{border-color:var(--tc); background:color-mix(in srgb, var(--tc) 20%, var(--bg2))}
+.modal .lore-prose{font-size:13.5px; line-height:1.78}
+.modal .reg-card{border-radius:9px; padding:9px 10px}
+.modal .reg-note{font-size:11.5px; line-height:1.45}
+
+@keyframes mnavFromR{from{opacity:.35; transform:translateX(20px)} to{opacity:1; transform:none}}
+@keyframes mnavFromL{from{opacity:.35; transform:translateX(-20px)} to{opacity:1; transform:none}}
+.modal.nav-r{animation:mnavFromR .24s var(--ease-out) both}
+.modal.nav-l{animation:mnavFromL .24s var(--ease-out) both}
+.mback:has(.modal.nav-r), .mback:has(.modal.nav-l){animation:none}
+
+/* ── 실행 취소 토스트 ── */
+#toast{display:flex; align-items:center; justify-content:center; gap:6px; max-width:92vw}
+#toast .toast-msg{white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
+#toast.has-act{pointer-events:auto; cursor:pointer; padding:7px 8px 7px 16px}
+#toast .toast-sep{opacity:.5; flex:0 0 auto}
+#toast .toast-act{flex:0 0 auto; min-height:32px; padding:0 12px; border-radius:999px; background:#0A0A0C; color:var(--accent); font-size:12px; font-weight:800; display:inline-flex; align-items:center; white-space:nowrap; border:none; cursor:pointer}
+#toast .toast-act:active{transform:scale(.96)}
+
+/* ── 맨 위로 버튼 ── */
+.fab-top{
+  position:fixed; right:14px; bottom:calc(84px + env(safe-area-inset-bottom, 0px)); z-index:45;
+  width:44px; height:44px; border-radius:999px; border:1px solid var(--line2);
+  background:rgba(23,23,28,.94); color:var(--ink);
+  display:flex; align-items:center; justify-content:center;
+  box-shadow:0 6px 18px rgba(0,0,0,.45);
+  opacity:0; pointer-events:none; transform:translateY(8px);
+  transition:opacity .18s ease, transform .2s var(--ease-out);
+}
+.fab-top.show{opacity:1; pointer-events:auto; transform:none}
+body.toast-on .fab-top{opacity:0; pointer-events:none}
+@media (hover:hover) and (pointer:fine){ .fab-top:hover{border-color:rgba(217,178,124,.55); color:var(--gold)} }
+
+/* ── 플레이 멤버 타입 상성 분석 카드 ── */
+.team-an{margin-top:10px}
+.tm-rows{display:grid; gap:10px}
+.tm-row{display:grid; grid-template-columns:60px minmax(0,1fr); gap:10px; align-items:start}
+.tm-lab{display:flex; flex-direction:column; line-height:1.25; padding-top:3px}
+.tm-lab b{font-size:12px; font-weight:800; color:var(--ink)}
+.tm-lab span{font-size:9.5px; color:var(--faint); letter-spacing:.01em; margin-top:1px}
+.tm-chips{display:flex; flex-wrap:wrap; gap:4px; min-width:0}
+.tm-chip{display:inline-flex; align-items:center; gap:3px; padding:2px 5px 2px 2px; border-radius:6px; border:1px solid var(--line); background:var(--bg2); line-height:1}
+.tm-chip .tpill{font-size:10px; padding:2px 5px}
+.tm-chip .tm-cnt{font-size:11px; font-weight:800; color:var(--ink2); min-width:10px; text-align:center; padding-right:1px}
+.tm-chip.weak{border-color:color-mix(in srgb, var(--bad) 36%, var(--line))}
+.tm-chip.weak .tm-cnt{color:var(--bad)}
+.tm-chip.weak.hot{background:color-mix(in srgb, var(--bad) 16%, var(--bg2)); border-color:var(--bad)}
+.tm-chip.resist{border-color:color-mix(in srgb, var(--ok) 34%, var(--line))}
+.tm-chip.resist .tm-cnt{color:var(--ok)}
+.tm-chip.immune{border-color:color-mix(in srgb, var(--accent) 40%, var(--line))}
+.tm-chip.immune .tm-cnt{color:var(--accent)}
+.tm-quad{font-style:normal; font-size:9px; font-weight:800; color:var(--bad); background:var(--bad-soft); border-radius:3px; padding:1px 3px; margin-left:1px}
+.tm-quad.res{color:var(--ok); background:var(--ok-soft)}
+.tm-none{font-size:11px; color:var(--faint)}
+.tm-mems{margin-top:12px; border-top:1px solid var(--line); padding-top:2px}
+.tm-mems-sum{display:flex; align-items:center; gap:8px; min-height:44px; cursor:pointer; list-style:none}
+.tm-mems-sum::-webkit-details-marker{display:none}
+.tm-mems-sum > span:first-child{font-size:12.5px; font-weight:700; color:var(--ink2)}
+.tm-mems-sum .small{margin-left:auto}
+.tm-arw{color:var(--muted); font-size:11px; transition:transform .18s ease}
+.tm-mems[open] .tm-arw{transform:rotate(90deg)}
+.tm-mem-list{display:grid; gap:8px; padding:4px 0 2px}
+.tm-mem{border:1px solid var(--line); border-radius:9px; background:var(--bg2); padding:8px 10px}
+.tm-mem-h{display:flex; align-items:center; gap:6px; flex-wrap:wrap; margin-bottom:5px}
+.tm-mem-h b{font-size:13px; font-weight:700}
+.tm-mem-h .typelist{margin-left:auto}
+.tm-line{display:flex; align-items:flex-start; gap:6px; margin-top:4px}
+.tl-k{flex:0 0 30px; font-size:10.5px; font-weight:700; color:var(--faint); padding-top:3px}
+.tl-v{flex:1; min-width:0; display:flex; flex-wrap:wrap; gap:3px}
+.tm-m{display:inline-flex; align-items:center; gap:3px; padding:2px 5px 2px 2px; border-radius:5px; background:var(--card); border:1px solid var(--line)}
+.tm-m .tpill{font-size:9.5px; padding:2px 4px}
+.tm-m b{font-size:10px; font-weight:800; color:var(--bad)}
+.tm-m.quad{border-color:var(--bad); background:var(--bad-soft)}
+.tm-m.res b{color:var(--ok)}
+.tm-m.imm b{color:var(--accent)}
+.tm-note{margin-top:10px; line-height:1.5}
