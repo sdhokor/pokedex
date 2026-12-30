@@ -1,0 +1,2414 @@
+/* 포켓몬 도감 · 명예의 전당 — 미니앱 (데이터: window.PK_*) */
+(function(){
+'use strict';
+
+/* ───────── 공통 도우미 ───────── */
+const $  = (s, r) => (r || document).querySelector(s);
+const $$ = (s, r) => Array.prototype.slice.call((r || document).querySelectorAll(s));
+function esc(s){ return String(s == null ? '' : s).replace(/[&<>"']/g, function(m){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]; }); }
+function pctStr(a, b){ if(!b) return '0%'; const v = a / b * 100; return (v === 0 ? '0' : (v < 10 ? v.toFixed(1).replace(/\.0$/, '') : Math.round(v))) + '%'; }
+function pctVal(a, b){ return b ? (a / b * 100) : 0; }
+function pctColor(p){
+  const v = Math.max(0, Math.min(100, p));
+  const stops = [[0,224,90,71],[35,232,148,58],[65,226,198,71],[100,111,211,120]];
+  for(let i=0;i<stops.length-1;i++){
+    const a=stops[i], b=stops[i+1];
+    if(v>=a[0] && v<=b[0]){
+      const t=(v-a[0])/(b[0]-a[0]||1);
+      const r=Math.round(a[1]+(b[1]-a[1])*t);
+      const g=Math.round(a[2]+(b[2]-a[2])*t);
+      const bl=Math.round(a[3]+(b[3]-a[3])*t);
+      return 'rgb('+r+','+g+','+bl+')';
+    }
+  }
+  return 'rgb(111,211,120)';
+}
+function pctPill(a, b){
+  const p = pctVal(a, b);
+  const col = pctColor(p);
+  return '<span class="pct-pill" style="--pc:'+col+'">'+pctStr(a,b)+'</span>';
+}
+function nineGenProgress(){
+  let sum = 0; let clearedGens = 0;
+  for(let g=1; g<=9; g++){
+    const tot = derived.genTot[g], c = derived.genC[g];
+    sum += (tot ? c / tot : 0);
+    const hasClr = VGROUPS.some(function(gr){ return gr.gen===g && gr.kind!=='soon' && groupCleared(gr); });
+    if(hasClr) clearedGens++;
+  }
+  return { pct: sum / 9 * 100, clearedGens: clearedGens };
+}
+function fmtPct(v){ return (v === 0 ? '0' : v.toFixed(1).replace(/\.0$/, '')) + '%'; }
+let toastTimer = null;
+function toast(msg){ const t = $('#toast'); if(!t) return; t.textContent = msg; t.classList.add('show'); clearTimeout(toastTimer); toastTimer = setTimeout(function(){ t.classList.remove('show'); }, 1900); }
+
+/* ───────── 데이터 ───────── */
+const DEX = window.PK_DEX;                 // [id, ko, en, gen, cls, t1, t2, prev, cond, games(18)]
+const GD  = window.PK_GAMES;               // { meta, rows:{code:[[...]]} }
+const HOF_INIT = window.PK_HOF_INIT;
+const HMD = window.PK_HM;
+const CHECKS = window.PK_CHECKS;
+const EVENTS = window.PK_EVENTS || { title:'배포 박스', note:'', items:[] };
+const WIKI  = window.PK_WIKI || { source:'', versions:{} };   // 버전별 발매일·기종·특징·팁 (data/wiki_meta.js)
+const LORE  = window.DEX_LORE || {};                          // 1~1025 도감 생태·기본 정보·공식 도감 설명 (data/dex_lore.js)
+const REG_META = window.PK_REG_META || {cols:10, rows:6, cell:96};
+const REG_LIST = window.PK_REGIONAL_FORMS || [];
+const REG_BY_ID = {};
+const REG_BY_KEY = {};
+REG_LIST.forEach(function(rf){
+  (REG_BY_ID[rf.id] = REG_BY_ID[rf.id] || []).push(rf);
+  REG_BY_KEY[rf.key] = rf;
+});
+function regFormsForVer(id, vcode){
+  const list = REG_BY_ID[id]; if(!list) return [];
+  return list.filter(function(rf){ return rf.vers && rf.vers.indexOf(vcode) >= 0; });
+}
+function regCaught(key){
+  try { return localStorage.getItem('pk.rf.' + key) === '1'; } catch(e){ return false; }
+}
+function setRegCaught(key, on){
+  try { if(on) localStorage.setItem('pk.rf.' + key, '1'); else localStorage.removeItem('pk.rf.' + key); } catch(e){}
+}
+function regSpr(idx, shiny, size){
+  const cols = REG_META.cols || 10, rows = REG_META.rows || 6;
+  const col = idx % cols, row = Math.floor(idx / cols);
+  const bx = (col * 100 / (cols - 1 || 1)).toFixed(4);
+  const by = (row * 100 / (rows - 1 || 1)).toFixed(4);
+  const file = shiny ? 'sprites/atlas_reg_s.webp' : 'sprites/atlas_reg_n.webp';
+  return '<span class="spr reg-spr" style="width:' + size + 'px;height:' + size + 'px;background-image:url(' + file + ');background-size:' + (cols * 100) + '% ' + (rows * 100) + '%;background-position:' + bx + '% ' + by + '%" aria-hidden="true"></span>';
+}
+function pokeballSvg(caught, size){
+  const sz = size || 18;
+  if(caught){
+    return '<svg class="pball on" viewBox="0 0 24 24" width="' + sz + '" height="' + sz + '" aria-hidden="true">' +
+      '<circle cx="12" cy="12" r="10.5" fill="#FFFFFF" stroke="#1F2937" stroke-width="2"/>' +
+      '<path d="M1.8 12A10.2 10.2 0 0 1 22.2 12Z" fill="#EF4444" stroke="#1F2937" stroke-width="1.6"/>' +
+      '<path d="M1.5 12H22.5" stroke="#1F2937" stroke-width="2.2"/>' +
+      '<circle cx="12" cy="12" r="3.6" fill="#FFFFFF" stroke="#1F2937" stroke-width="2"/>' +
+      '<circle cx="12" cy="12" r="1.4" fill="#FEE2E2"/>' +
+      '<path d="M7 6.5A6.2 6.2 0 0 1 11.2 4.6" fill="none" stroke="rgba(255,255,255,.75)" stroke-width="1.6" stroke-linecap="round"/>' +
+    '</svg>';
+  }
+  return '<svg class="pball off" viewBox="0 0 24 24" width="' + sz + '" height="' + sz + '" aria-hidden="true">' +
+    '<circle cx="12" cy="12" r="10.5" fill="#2A2D33" stroke="#6B7280" stroke-width="1.8"/>' +
+    '<path d="M1.8 12A10.2 10.2 0 0 1 22.2 12Z" fill="#4B5563" stroke="#6B7280" stroke-width="1.3"/>' +
+    '<path d="M1.8 12H22.2" stroke="#6B7280" stroke-width="2"/>' +
+    '<circle cx="12" cy="12" r="3.5" fill="#2A2D33" stroke="#6B7280" stroke-width="1.8"/>' +
+  '</svg>';
+}
+function regionalSectionHTML(id, vcode){
+  const list = REG_BY_ID[id]; if(!list || !list.length) return '';
+  const cards = list.map(function(rf){
+    const rc = regCaught(rf.key);
+    const matchVer = vcode && rf.vers && rf.vers.indexOf(vcode) >= 0;
+    return '<div class="reg-card' + (rc ? ' caught' : '') + (matchVer ? ' cur-ver' : '') + '" data-reg-key="' + esc(rf.key) + '">' +
+      '<div class="reg-sprs">' + regSpr(rf.idx, false, 56) + '</div>' +
+      '<div class="reg-info">' +
+        '<div class="reg-top"><span class="kbadge reg ' + esc(rf.region) + '">' + esc(rf.form) + '</span>' + (matchVer ? '<span class="kbadge reg-cur">이 버전</span>' : '') + '</div>' +
+        '<div class="reg-types">' + tpill(rf.t1) + (rf.t2 ? tpill(rf.t2) : '') + '</div>' +
+        '<div class="reg-note">' + esc(rf.note) + '</div>' +
+      '</div>' +
+      '<button type="button" class="tgl reg-tgl' + (rc ? ' on' : '') + '" data-act="reg-caught" data-key="' + esc(rf.key) + '" aria-pressed="' + rc + '" aria-label="' + esc(rf.form) + ' 포획 체크">' + pokeballSvg(rc, 20) + '</button>' +
+    '</div>';
+  }).join('');
+  return '<div class="msec"><h4>리전폼 (' + list.length + ')</h4><div class="reg-list">' + cards + '</div></div>';
+}
+
+/* 한글 초성 검색 */
+const CHO = ['ㄱ','ㄲ','ㄴ','ㄷ','ㄸ','ㄹ','ㅁ','ㅂ','ㅃ','ㅅ','ㅆ','ㅇ','ㅈ','ㅉ','ㅊ','ㅋ','ㅌ','ㅍ','ㅎ'];
+function toChoseong(s){
+  let out = '';
+  for(let i = 0; i < s.length; i++){
+    const code = s.charCodeAt(i) - 0xAC00;
+    if(code >= 0 && code <= 11171) out += CHO[Math.floor(code / 588)];
+    else out += s[i];
+  }
+  return out;
+}
+function isChoseongOnly(q){ return /^[ㄱ-ㅎ]+$/.test(q); }
+function matchPokeQuery(d, q){
+  if(!q) return true;
+  if(isChoseongOnly(q)) return toChoseong(d.ko).indexOf(q) !== -1;
+  return d.ko.toLowerCase().indexOf(q) !== -1 || d.en.toLowerCase().indexOf(q) !== -1;
+}
+
+const META = GD.meta.slice();
+const META_BY = {};
+const GCODES = [];
+META.forEach(function(m, i){ m.idx = i; META_BY[m.code] = m; GCODES.push(m.code); });
+
+const BADGE = {R:'R', S:'S', E:'E', LG:'LG', PT:'PT', HG:'HG', B:'B', B2:'B2', X:'X', OR:'OR', SUN:'썬', US:'US', LP:'LP', SW:'SW', BD:'BD', LA:'LA', V:'V', LZA:'ZA', W:'W'};
+const WMETA = {code:'W', name:'10세대 W', gen:10, dexName:'미출시 · Pokémon Winds and Waves (2027 예정)', n:0, note:'', moves:[], sub:[], idx:-1};
+const NOTE_SHORT = {S:'에뮬 클리어 · VC 미착수', SUN:'미착수', B:'미착수', B2:'미착수'};
+
+/* ───────── 버전 · 묶음 레이어 (2026-12-30 전 버전 분리 개편) ───────── */
+const VERSIONS = window.PK_VERSIONS || {groups:[], attribution:''};
+const PARTIES = window.PK_PARTIES || {};
+const VGROUPS = VERSIONS.groups.slice();
+const VER_BY = {};
+const VER_ORDER = [];
+VGROUPS.forEach(function(g){
+  g.versions.forEach(function(v){ v.group = g; VER_BY[v.code] = v; VER_ORDER.push(v.code); });
+});
+const REAL_GROUPS = VGROUPS.filter(function(g){ return g.kind !== 'soon'; });
+const REAL_VERS = REAL_GROUPS.reduce(function(a, g){ return a + g.versions.length; }, 0);
+const KIND_TAG = {remake:'리메이크', seq:'후속작', ultra:'울트라', legends:'레전즈'};
+function groupOf(code){ const v = VER_BY[code]; return v ? v.group : null; }
+function groupById(id){ for(let i = 0; i < VGROUPS.length; i++){ if(VGROUPS[i].id === id) return VGROUPS[i]; } return null; }
+function sheetOf(code){ const v = VER_BY[code]; const g = v && v.group; if(g && g.dexCode && META_BY[g.dexCode]) return g.dexCode; return META_BY[code] ? code : null; }
+function primaryOf(g){ for(let i = 0; i < g.versions.length; i++){ if(g.versions[i].code === g.dexCode) return g.versions[i].code; } return g.versions[0].code; }
+function versionName(code){ if(VER_BY[code]) return VER_BY[code].name; if(META_BY[code]) return META_BY[code].name; return code === 'W' ? '10세대 W' : code; }
+function groupCleared(g){ return g.versions.some(function(v){ return hofState[v.code] && hofState[v.code].clear; }); }
+function groupClearCount(g){ return g.versions.filter(function(v){ return hofState[v.code] && hofState[v.code].clear; }).length; }
+function clearedCount(){ return VER_ORDER.filter(function(c){ return VER_BY[c] && !VER_BY[c].soon && hofState[c] && hofState[c].clear; }).length; }
+function groupShort(g){
+  if(g.kind === 'remake') return g.region + ' 리메이크';
+  if(g.kind === 'seq') return '하나 2장';
+  if(g.kind === 'ultra') return '알로라 울트라';
+  if(g.kind === 'soon') return '미출시';
+  return g.region;
+}
+
+const DEXA = new Array(1026);
+const NAME2ID = {};
+DEX.forEach(function(r){
+  DEXA[r[0]] = { id:r[0], ko:r[1], en:r[2], gen:r[3], cls:r[4], t1:r[5], t2:r[6], prev:r[7], cond:r[8], games:r[9], prevId:0, kids:[] };
+  NAME2ID[r[1]] = r[0];
+});
+DEX.forEach(function(r){
+  const o = DEXA[r[0]];
+  if(o.prev && NAME2ID[o.prev]){ o.prevId = NAME2ID[o.prev]; DEXA[o.prevId].kids.push(o.id); }
+});
+
+const ROWS = {};       // code -> array of row objects
+const ROW_BY_NAT = {}; // code -> Map(nat -> row)
+GCODES.forEach(function(code){
+  const arr = GD.rows[code].map(function(r, i){
+    return { i:i, subdex:r[0], local:r[1], nat:r[2], kind:r[3], summary:r[4], method:r[5], level:r[6], rate:r[7], prev:r[8], cond:r[9], held0:r[10], memo:r[11], locs:r[12] };
+  });
+  ROWS[code] = arr;
+  const map = new Map();
+  arr.forEach(function(r){ map.set(r.nat, r); });
+  ROW_BY_NAT[code] = map;
+});
+
+const MOVEKO = {};
+Object.keys(HMD.games).forEach(function(code){ HMD.games[code].moves.forEach(function(mv){ MOVEKO[mv[0]] = mv[1]; }); });
+const HMSET = {};
+Object.keys(HMD.games).forEach(function(code){
+  const st = {};
+  const L = HMD.games[code].learners;
+  Object.keys(L).forEach(function(mv){ st[mv] = new Set(L[mv]); });
+  HMSET[code] = st;
+});
+function hmLearns(code, mv, pid){ const s = HMSET[code]; return !!(s && s[mv] && s[mv].has(pid)); }
+
+/* 스프라이트 아틀라스: 세대별 16열, 96px 타일 */
+const ATL = {1:[1,10], 2:[152,7], 3:[252,9], 4:[387,7], 5:[494,10], 6:[650,5], 7:[722,6], 8:[810,6], 9:[906,8]};
+function sprStyle(id, shiny, size){
+  const d = DEXA[id]; if(!d) return '';
+  const a = ATL[d.gen]; const idx = id - a[0]; const col = idx % 16; const row = Math.floor(idx / 16); const rows = a[1];
+  return 'width:' + size + 'px;height:' + size + 'px;background-image:url(sprites/atlas_' + (shiny ? 's' : 'n') + '_g' + d.gen + '.webp);background-size:' + (16 * size) + 'px ' + (rows * size) + 'px;background-position:' + (-col * size) + 'px ' + (-row * size) + 'px';
+}
+function spr(id, shiny, size){ return '<span class="spr" style="' + sprStyle(id, shiny, size) + '" aria-hidden="true"></span>'; }
+
+const TCOL = {'노말':'#8f8776','불꽃':'#e0612a','물':'#3579c9','전기':'#d4a400','풀':'#3a9744','얼음':'#3aa9bf','격투':'#b8462b','독':'#8b3a96','땅':'#b38d33','비행':'#7484d8','에스퍼':'#d3548a','벌레':'#7f9719','바위':'#978740','고스트':'#5f4c87','드래곤':'#4c4bc0','악':'#534233','강철':'#607788','페어리':'#c263aa'};
+const TDARK = {'전기':1,'얼음':1,'땅':1,'바위':1,'강철':1};
+function tpill(t){ if(!t) return ''; const c = TCOL[t] || '#888'; return '<span class="tpill' + (TDARK[t] ? ' dk' : '') + '" style="background:' + c + '">' + esc(t) + '</span>'; }
+function tlist(d){ return '<span class="typelist">' + tpill(d.t1) + tpill(d.t2) + '</span>'; }
+
+function kindBadge(kind){
+  if(!kind) return '';
+  if(kind === '야생') return '<span class="kbadge wild">야생</span>';
+  if(kind === '진화') return '<span class="kbadge evo">진화</span>';
+  if(kind === '게임 내 입수') return '<span class="kbadge game">게임 내 입수</span>';
+  if(kind.indexOf('상대판') === 0) return '<span class="kbadge excl">상대판 독점</span>';
+  if(kind.indexOf('특수') === 0) return '<span class="kbadge spec">특수</span>';
+  return '<span class="kbadge">' + esc(kind) + '</span>';
+}
+function rowLine(r){
+  if(r.kind === '진화') return '진화: ' + (r.prev || '?') + (r.cond ? ' → ' + r.cond : '');
+  const parts = [r.summary, r.method, r.level, r.rate].filter(Boolean);
+  return parts.join(' · ') || r.cond || '';
+}
+
+/* ───────── 저장소 (localStorage 키 구조) ─────────
+   모든 기록은 localStorage의 'pk.' 키에 문자열로 저장한다. (sessionStorage 'pk.ui'는 기기별 화면 상태 — 동기화 대상 아님)
+     pk.d.<전국도감번호>        '1' 포획 · '2' 이로치 · '3' 둘 다            전국도감 수동 등록 비트마스크
+     pk.g.<버전코드>.<블록번호>   '0'~'3' 문자 64개 — 64종씩 묶은 버전 도감 포획(1)/이로치(2) 비트
+     pk.hof.<버전코드>          JSON {tid, date, clear, memo, party:[{id,nick,shiny}×6], puser}
+                                 puser=true  → party는 사용자가 직접 정한 '플레이 멤버'
+                                 puser=false/없음 → party는 초기 시드(HOF_INIT) — 화면에는 '오늘 추천 멤버'로만 노출
+     pk.ms.<항목id>             '1' 미스어블 체크
+     pk.bk.<항목id>             '1' 뱅크 체크리스트
+     pk.ev.<항목id>             '1' 배포 HOME 대피 체크
+   값이 바뀔 때마다 PK_SYNC(동기화 어댑터, sync.js)에 알린다 — 어댑터가 없으면 아무 일도 하지 않음. */
+const STORE_PREFIX = (window.PK_CONFIG && window.PK_CONFIG.storagePrefix) || 'pk.';
+const STORAGE_KEYS = {
+  dex:   'pk.d.<전국도감번호> — 1 포획 · 2 이로치 비트마스크',
+  game:  'pk.g.<버전코드>.<블록번호> — 64종 단위 포획/이로치 비트 문자열',
+  hof:   'pk.hof.<버전코드> — JSON {tid,date,clear,memo,party[6],puser}',
+  miss:  'pk.ms.<항목id> — 미스어블 체크',
+  bank:  'pk.bk.<항목id> — 뱅크 체크리스트',
+  event: 'pk.ev.<항목id> — 배포 HOME 대피',
+  ui:    'sessionStorage pk.ui — 화면 상태(탭·선택 버전), 기기별 임시값'
+};
+const Storage = {
+  get: function(k){ try { return localStorage.getItem(k); } catch(e){ return null; } },
+  set: function(k, v){
+    try { localStorage.setItem(k, v); } catch(e){ toast('저장하지 못했어요'); return false; }
+    if(k.indexOf(STORE_PREFIX) === 0 && window.PK_SYNC && typeof window.PK_SYNC.notify === 'function') window.PK_SYNC.notify(k, Storage.snapshot);
+    return true;
+  },
+  del: function(k){
+    try { localStorage.removeItem(k); } catch(e){}
+    if(k.indexOf(STORE_PREFIX) === 0 && window.PK_SYNC && typeof window.PK_SYNC.notify === 'function') window.PK_SYNC.notify(k, Storage.snapshot);
+  },
+  keys: function(prefix){
+    const out = [];
+    try {
+      for(let i = 0; i < localStorage.length; i++){
+        const k = localStorage.key(i);
+        if(k && k.indexOf(prefix || STORE_PREFIX) === 0) out.push(k);
+      }
+    } catch(e){}
+    return out;
+  },
+  snapshot: function(){
+    const o = {};
+    Storage.keys().forEach(function(k){
+      if(k.indexOf('pk.pin.') === 0) return;   /* PIN 해시·salt는 백업/동기화에서 제외 */
+      o[k] = localStorage.getItem(k);
+    });
+    return o;
+  },
+  validKey: function(k){ return typeof k === 'string' && /^pk\.(d|g|hof|ms|bk|ev)\./.test(k); }
+};
+function lsGet(k){ return Storage.get(k); }
+function lsSet(k, v){ return Storage.set(k, v); }
+function lsDel(k){ Storage.del(k); }
+
+const CHUNK = 64;
+let dexManual = {};
+let gameState = {};
+let hofState = {};
+let msState = new Set();
+let bkState = new Set();
+let evState = new Set();
+
+function initState(){
+  dexManual = {};
+  DEX.forEach(function(r){
+    const raw = lsGet('pk.d.' + r[0]);
+    if(raw != null){
+      const v = parseInt(raw, 10);
+      if(v) dexManual[r[0]] = v;
+    } else if(r[3] === 1 || r[3] === 2){
+      dexManual[r[0]] = (r[0] === 154) ? 3 : 1;
+    }
+  });
+  gameState = {};
+  GCODES.forEach(function(code){
+    const rows = ROWS[code]; const n = rows.length; const arr = new Uint8Array(n);
+    const baseCaught = (code === 'R' || code === 'S');
+    for(let i = 0; i < n; i++){
+      if(rows[i].held0 || baseCaught) arr[i] |= 1;
+      if(code === 'S' && rows[i].nat === 154) arr[i] |= 2;
+    }
+    const nch = Math.ceil(n / CHUNK);
+    for(let c = 0; c < nch; c++){
+      const v = lsGet('pk.g.' + code + '.' + c);
+      if(v != null){ for(let k = 0; k < v.length && c * CHUNK + k < n; k++){ const d = parseInt(v[k], 10); if(!isNaN(d)) arr[c * CHUNK + k] = d; } }
+    }
+    gameState[code] = arr;
+  });
+  hofState = {};
+  VER_ORDER.forEach(function(code){ hofState[code] = loadHof(code); });
+  msState = new Set(); bkState = new Set(); evState = new Set();
+  try{
+    for(let i = 0; i < localStorage.length; i++){
+      const k = localStorage.key(i);
+      if(!k) continue;
+      if(k.indexOf('pk.ms.') === 0) msState.add(k.slice(6));
+      else if(k.indexOf('pk.bk.') === 0) bkState.add(k.slice(6));
+      else if(k.indexOf('pk.ev.') === 0) evState.add(k.slice(6));
+    }
+  }catch(e){}
+}
+
+let userParty = {};   // 버전코드 → true면 party가 사용자가 직접 정한 '플레이 멤버' (false면 초기 시드 = 오늘 추천 멤버)
+function emptyParty(){ const a = []; for(let i = 0; i < 6; i++) a.push({id:null, nick:'', shiny:false}); return a; }
+function normParty(arr){
+  const out = (Array.isArray(arr) ? arr : []).slice(0, 6).map(function(p){ return {id:(p && p.id) || null, nick:(p && p.nick) || '', shiny:!!(p && p.shiny)}; });
+  while(out.length < 6) out.push({id:null, nick:'', shiny:false});
+  return out;
+}
+function samePartyIds(a, b){
+  for(let i = 0; i < 6; i++){
+    if(((a[i] && a[i].id) || null) !== ((b[i] && b[i].id) || null)) return false;
+  }
+  return true;
+}
+function loadHof(code){
+  const init = HOF_INIT[code] || {tid:'', date:'', clear:false, memo:'', party:[]};
+  const st = {tid:String(init.tid || ''), date:String(init.date || ''), clear:!!init.clear, memo:String(init.memo || ''), party:normParty(init.party)};
+  let claimed = false;
+  const v = lsGet('pk.hof.' + code);
+  if(v){
+    try{
+      const o = JSON.parse(v);
+      if(o && typeof o === 'object'){
+        if('tid' in o) st.tid = String(o.tid == null ? '' : o.tid);
+        if('date' in o) st.date = String(o.date == null ? '' : o.date);
+        if('clear' in o) st.clear = !!o.clear;
+        if('memo' in o) st.memo = String(o.memo == null ? '' : o.memo);
+        if(Array.isArray(o.party)) st.party = normParty(o.party);
+        if(typeof o.puser === 'boolean') claimed = o.puser;
+        else claimed = !samePartyIds(st.party, normParty(init.party));   /* 예전 저장값 호환: 시드와 다르면 직접 고른 파티 */
+      }
+    }catch(e){}
+  }
+  userParty[code] = claimed;
+  return st;
+}
+function saveHof(code){
+  const st = hofState[code];
+  lsSet('pk.hof.' + code, JSON.stringify({
+    tid:st.tid, date:st.date, clear:st.clear, memo:st.memo || '',
+    party:st.party.slice(0, 6).map(function(p){ return {id:p.id || null, nick:p.nick || '', shiny:!!p.shiny}; }),
+    puser: !!userParty[code]
+  }));
+}
+/* 내 플레이 멤버 — 직접 정하기 전(userParty=false)에는 빈 6칸으로 본다 */
+function playParty(code){
+  if(!hofState[code]) return emptyParty();
+  return userParty[code] ? hofState[code].party : emptyParty();
+}
+function inPlay(code, id){ return playParty(code).some(function(p){ return p.id === id; }); }
+function playFull(code){ return playParty(code).every(function(p){ return p.id; }); }
+/* 처음으로 내 파티를 건드릴 때는 초기 시드가 아니라 빈 6칸에서 시작한다 (사용자가 고른 것만 남게) */
+function ensurePlay(code){
+  const st = hofState[code];
+  if(!userParty[code]){ st.party = emptyParty(); userParty[code] = true; }
+  return st;
+}
+
+/* 진행 상태(파생) — 전국도감과 버전별 체크를 완전히 독립시킴 */
+let derived = { anyGame:new Uint8Array(1026), anyShiny:new Uint8Array(1026), dc:0, ds:0, genTot:new Array(10).fill(0), genC:new Array(10).fill(0), gc:{} };
+function dexCaught(id){ return !!(dexManual[id] & 1); }
+function dexShiny(id){ return !!(dexManual[id] & 2); }
+
+function recompute(){
+  const ag = new Uint8Array(1026), as = new Uint8Array(1026);
+  const gc = {};
+  GCODES.forEach(function(code){
+    const rows = ROWS[code]; const st = gameState[code]; const m = META_BY[code];
+    let c = 0, s = 0;
+    const subs = m.sub.length ? m.sub.map(function(x){ return {k:x.k, n:x.n, c:0}; }) : [];
+    for(let i = 0; i < rows.length; i++){
+      const b = st[i]; const nat = rows[i].nat;
+      if(b & 1){ ag[nat] = 1; c++; if(subs.length && rows[i].subdex){ const sd = String(rows[i].subdex); for(let j = 0; j < subs.length; j++){ if(sd.indexOf(subs[j].k) !== -1) subs[j].c++; } } }
+      if(b & 2){ as[nat] = 1; s++; }
+    }
+    gc[code] = {c:c, s:s, subs:subs};
+  });
+  const genTot = new Array(10).fill(0), genC = new Array(10).fill(0);
+  let dc = 0, ds = 0;
+  for(let id = 1; id <= 1025; id++){
+    const d = DEXA[id]; genTot[d.gen]++;
+    const mc = dexManual[id] || 0;
+    if(mc & 1){ dc++; genC[d.gen]++; }
+    if(mc & 2) ds++;
+  }
+  derived = {anyGame:ag, anyShiny:as, dc:dc, ds:ds, genTot:genTot, genC:genC, gc:gc};
+}
+
+function writeChunk(code, c){
+  const arr = gameState[code]; const n = arr.length; let s = '';
+  for(let k = c * CHUNK; k < Math.min((c + 1) * CHUNK, n); k++) s += arr[k];
+  lsSet('pk.g.' + code + '.' + c, s);
+}
+function setGameBit(code, i, bit, on){
+  const st = gameState[code]; const prev = st[i];
+  const next = on ? (prev | bit) : (prev & ~bit);
+  if(next === prev) return false;
+  st[i] = next;
+  writeChunk(code, Math.floor(i / CHUNK));
+  return true;
+}
+function toggleDexBit(id, bit){
+  const cur = dexManual[id] || 0;
+  const has = !!(cur & bit);
+  const next = has ? (cur & ~bit) : (cur | bit);
+  if(next) { dexManual[id] = next; lsSet('pk.d.' + id, String(next)); }
+  else { delete dexManual[id]; lsDel('pk.d.' + id); }
+}
+
+function addToParty(code, id){
+  if(!hofState[code] || !DEXA[id]) return false;
+  if(inPlay(code, id)){ toast(DEXA[id].ko + '은(는) 이미 플레이 멤버에 있어요'); return false; }
+  if(playFull(code)){ toast('플레이 멤버 6칸이 가득 찼어요'); return false; }
+  const st = ensurePlay(code);
+  const slot = st.party.findIndex(function(p){ return !p.id; });
+  if(slot < 0){ toast('플레이 멤버 6칸이 가득 찼어요'); return false; }
+  st.party[slot] = {id:id, nick:'', shiny:false};
+  saveHof(code);
+  toast(DEXA[id].ko + ' → ' + versionName(code) + ' 플레이 멤버 ' + (slot + 1) + '번');
+  return true;
+}
+
+/* ───────── UI 상태 ───────── */
+function defaultUi(){
+  return {
+    tab:'home', game:'R', hmGame:'HG', rec:'classic', homeRec:'',
+    dex:{q:'', gen:'', type:'', uncaught:false, shiny:false, regional:false},
+    ver:{q:'', kind:'', uncaught:false, shiny:false},
+    hm:{q:'', moves:[]},
+    check:{sub:'bank', mg:'all', evf:'all'}
+  };
+}
+let ui = defaultUi();
+function loadUi(){
+  const def = defaultUi();
+  try{
+    const s = JSON.parse(sessionStorage.getItem('pk.ui') || 'null');
+    if(s && typeof s === 'object'){
+      if(typeof s.tab === 'string') def.tab = s.tab;
+      if(VER_BY[s.game]) def.game = s.game;
+      if(VER_BY[s.hmGame]) def.hmGame = s.hmGame;
+      if(typeof s.rec === 'string') def.rec = s.rec;
+      if(typeof s.homeRec === 'string') def.homeRec = s.homeRec;
+      def.dex = Object.assign(def.dex, s.dex || {});
+      def.ver = Object.assign(def.ver, s.ver || {});
+      def.hm = Object.assign(def.hm, s.hm || {});
+      def.check = Object.assign(def.check, s.check || {});
+      if(!Array.isArray(def.hm.moves)) def.hm.moves = [];
+    }
+  }catch(e){}
+  ui = def;
+}
+function saveUi(){ try{ sessionStorage.setItem('pk.ui', JSON.stringify(ui)); }catch(e){} }
+
+/* ───────── D-day ───────── */
+function dueText(due){
+  const diff = new Date(due).getTime() - Date.now();
+  if(diff <= 0) return '기한 종료';
+  const dt = new Date(due); const md = (dt.getMonth() + 1) + '/' + dt.getDate();
+  const hh = String(dt.getHours()).padStart(2, '0') + ':' + String(dt.getMinutes()).padStart(2, '0');
+  return md + ' ' + hh + ' 마감 · D-' + Math.ceil(diff / 86400000);
+}
+function tickDday(){
+  const dl = new Date(CHECKS.deadline).getTime(); const now = Date.now(); let diff = dl - now;
+  let dTxt, cTxt;
+  if(diff <= 0){ dTxt = '종료'; cTxt = '뱅크·무버 서비스 종료'; }
+  else{
+    const d = Math.floor(diff / 86400000); const h = Math.floor(diff % 86400000 / 3600000); const mi = Math.floor(diff % 3600000 / 60000); const s = Math.floor(diff % 60000 / 1000);
+    dTxt = 'D-' + d; cTxt = [h, mi, s].map(function(x){ return String(x).padStart(2, '0'); }).join(':');
+  }
+  $$('.js-dday').forEach(function(el){ el.textContent = dTxt; });
+  $$('.js-ddayclock').forEach(function(el){ el.textContent = cTxt; });
+  $$('.js-due').forEach(function(el){ el.textContent = dueText(el.dataset.due); });
+}
+
+/* ───────── 헤더 ───────── */
+function updateHeader(){
+  const ng = nineGenProgress();
+  const p = ng.pct / 100; const C = 84.82;
+  const arc = $('#lensArc'); if(arc){ arc.setAttribute('stroke-dasharray', (p * C).toFixed(1) + ' ' + C.toFixed(1)); arc.setAttribute('stroke', pctColor(ng.pct)); }
+  const dot = $('#lensDot'); if(dot){ dot.setAttribute('fill', ng.pct >= 100 ? '#6FD378' : '#D9B27C'); }
+  const cleared = clearedCount();
+  const sub = $('#hdrSub'); if(sub) sub.textContent = '9세대 ' + fmtPct(ng.pct) + ' · ' + ng.clearedGens + '/9세대 클리어';
+}
+
+/* ───────── 홈 · 플레이 멤버 / 오늘 추천 멤버 ───────── */
+/* 초기 시드(data/hof.js)에 미리 들어 있던 멤버 — 사용자가 직접 고른 파티가 아니라 '오늘 추천 멤버'로 보여 준다 */
+function seedParty(code){
+  const init = HOF_INIT[code];
+  if(!init || !Array.isArray(init.party)) return [];
+  return init.party.filter(function(p){ return p && p.id && DEXA[p.id]; });
+}
+function seedRec(code){
+  const ps = seedParty(code);
+  if(!ps.length) return null;
+  return {
+    title: versionName(code) + ' 기존 멤버',
+    sub: '처음에 잡혀 있던 멤버 — 그대로 내 플레이 멤버로 담을 수 있어요',
+    m: ps.map(function(p){ return [p.id, (p.shiny ? '이로치 ✦ · ' : '') + '기존에 잡혀 있던 멤버']; })
+  };
+}
+function recGet(code, rk){
+  if(rk === 'seed') return seedRec(code);
+  return (PARTIES[code] && PARTIES[code][rk]) ? PARTIES[code][rk] : null;
+}
+function recTabList(code){
+  const out = [];
+  if(seedRec(code)) out.push(['seed', '기존 멤버']);
+  REC_TABS.forEach(function(k){ if(PARTIES[code] && PARTIES[code][k[0]]) out.push(k); });
+  return out;
+}
+function homePartyHTML(code){
+  const hv = VER_BY[code];
+  const myP = playParty(code);
+  const chips = VER_ORDER.filter(function(c){ return !VER_BY[c].soon; }).map(function(c){
+    const v = VER_BY[c]; const on = c === code;
+    const has = userParty[c] && hofState[c] && hofState[c].party.some(function(p){ return p.id; });
+    return '<button type="button" class="chip small home-vchip' + (on ? ' on' : '') + '" data-act="home-ver" data-g="' + c + '" aria-pressed="' + on + '">' + esc(v.short) + (has ? ' <i class="hv-dot" aria-hidden="true"></i>' : '') + '</button>';
+  }).join('');
+  const slots = [];
+  for(let i = 0; i < 6; i++){
+    const p = myP[i];
+    if(p && p.id && DEXA[p.id]){
+      slots.push('<button type="button" class="hp-slot filled" data-act="home-slot" data-g="' + code + '" data-i="' + i + '" aria-label="' + esc(DEXA[p.id].ko) + ' 플레이 멤버 수정">' + spr(p.id, !!p.shiny, 46) + '<span class="hp-nm">' + esc(p.nick || DEXA[p.id].ko) + '</span></button>');
+    } else {
+      slots.push('<button type="button" class="hp-slot empty" data-act="home-slot" data-g="' + code + '" data-i="' + i + '" aria-label="' + (i + 1) + '번 플레이 멤버 고르기"><span class="hp-plus">+</span></button>');
+    }
+  }
+  const n = myP.filter(function(p){ return p && p.id; }).length;
+  return '<div class="card home-party">' +
+    '<div class="hp-head"><span class="hp-title">플레이 멤버 <span class="hp-cnt">' + n + '/6</span></span><span class="hp-ver">' + esc(hv.group.label) + ' · ' + esc(hv.short) + '</span></div>' +
+    '<div class="chips scroll home-vchips" role="group" aria-label="플레이 멤버 버전 선택">' + chips + '</div>' +
+    '<div class="hp-grid">' + slots.join('') + '</div>' +
+    '<div class="hp-foot"><span class="hp-hint">' + (n ? '내가 직접 고른 지금 플레이 중인 6마리' : '아직 정한 멤버가 없어요 — 빈 칸을 눌러 고르거나, 아래 오늘 추천 멤버에서 담으세요') + '</span>' +
+      '<button type="button" class="hp-edit" data-act="goto-hof-game" data-g="' + code + '">전당에서 편집 →</button></div>' +
+  '</div>';
+}
+function homeRecHTML(code){
+  const tabsAvail = recTabList(code);
+  let rk = ui.homeRec;
+  if(!tabsAvail.some(function(t){ return t[0] === rk; })) rk = tabsAvail.length ? tabsAvail[0][0] : 'classic';
+  const head = '<div class="hp-head"><span class="hp-title">오늘 추천 멤버</span><span class="hp-ver">' + esc(versionName(code)) + ' · 내 플레이 멤버에 담기</span></div>';
+  if(!tabsAvail.length) return '<div class="card home-rec">' + head + '<div class="small muted">이 버전은 아직 추천 데이터가 없어요.</div></div>';
+  return '<div class="card home-rec">' + head +
+    recSectionHTML(code, rk, {act:'home-rec-tab', head:'추천 구성', note:true, home:true}) +
+  '</div>';
+}
+function wikiInfoHTML(code){
+  const wm = WIKI.versions ? WIKI.versions[code] : null;
+  if(!wm) return '';
+  const row = function(k, v){ return v ? '<div class="wiki-row"><span class="wk">' + k + '</span><span class="wv">' + esc(v) + '</span></div>' : ''; };
+  const rel = '일본 ' + (wm.jp || '—') + ' · 한국 ' + (wm.kr || '—');
+  return '<details class="wiki-fold"><summary class="wiki-sum"><b>작품 정보</b><span class="small muted">' + esc(wm.platform) + ' · ' + esc(wm.region) + ' · ' + esc(wm.jp) + '</span><span class="wiki-arrow" aria-hidden="true">▸</span></summary>' +
+    '<div class="wiki-body">' +
+      row('발매일', rel) + row('기종', wm.platform) + row('무대', wm.region) +
+      row('버전 특징', wm.diff) + row('추천 스타팅', wm.starter) + row('팁', wm.tip) +
+      '<div class="wiki-src">출처: ' + esc(WIKI.source || '한국어 포켓몬 위키') + '</div>' +
+    '</div></details>';
+}
+function homeHTML(){
+  const dc = derived.dc, ds = derived.ds;
+  const ng = nineGenProgress();
+  const curCode = VER_BY[ui.game] ? ui.game : 'R';
+  const partyCard = homePartyHTML(curCode);
+  const recCard = homeRecHTML(curCode);
+  const genbars = [];
+  for(let g = 1; g <= 9; g++){
+    const tot = derived.genTot[g], c = derived.genC[g];
+    const gp = pctVal(c, tot);
+    const col = pctColor(gp);
+    const contrib = (gp / 9).toFixed(1);
+    const hasClr = VGROUPS.some(function(gr){ return gr.gen===g && gr.kind!=='soon' && groupCleared(gr); });
+    genbars.push('<div class="genbar">' +
+      '<span class="gname">' + g + '세대' + (hasClr ? '<i class="gclr-dot" title="클리어 완료"></i>' : '') + '</span>' +
+      '<span class="bar"><i style="width:' + gp.toFixed(1) + '%;background:' + col + '"></i></span>' +
+      '<span class="gnum"><b class="gcnt">' + c + '/' + tot + '</b>' + pctPill(c, tot) + '<span class="gcontrib">+' + contrib + '%</span></span>' +
+    '</div>');
+  }
+  const cleared = clearedCount();
+  const doneGroups = REAL_GROUPS.filter(groupCleared).length;
+  const gcards = VGROUPS.map(function(g){
+    const soon = g.kind === 'soon';
+    const done = !soon && groupCleared(g);
+    const clr = groupClearCount(g);
+    const sh = g.dexCode && derived.gc[g.dexCode] ? derived.gc[g.dexCode] : null;
+    const sm = g.dexCode ? META_BY[g.dexCode] : null;
+    const p = sh && sm && sm.n ? (sh.c / sm.n * 100) : 0;
+    const vstrip = g.versions.map(function(v){
+      const st = hofState[v.code]; const on = !!(st && st.clear); const cur = v.code === ui.game;
+      const langBadge = v.lang ? '<span class="vlang ' + v.lang.toLowerCase() + '">' + v.lang + '</span>' : '';
+      return '<button type="button" class="vlogo-btn' + (on ? ' on' : '') + (cur ? ' cur' : '') + '" data-act="goto-game" data-g="' + v.code + '" aria-label="' + esc(v.name) + (on ? ' 클리어' : ' 미클리어') + '">' +
+        '<span class="vlogo-box">' + (v.logo ? '<img src="' + esc(v.logo) + '" alt="" loading="lazy" decoding="async">' : '<span class="vlogo-fallback">' + esc(v.short) + '</span>') + langBadge + '</span>' +
+        '<span class="vlogo-nm">' + esc(v.short) + (v.soon ? ' <span class="soon-dot">예정</span>' : '') + '</span>' +
+        (on ? '<span class="vlogo-ck">✓</span>' : '') +
+      '</button>';
+    }).join('');
+    return '<div class="gcard' + (done ? ' done' : '') + (soon ? ' soon' : '') + '">' +
+      '<button type="button" class="gcard-head" data-act="goto-group" data-g="' + g.id + '">' +
+        '<span class="ghead-l"><span class="ggen">' + g.gen + '세대</span><b>' + esc(g.region) + '</b>' +
+          (KIND_TAG[g.kind] ? '<span class="gkind">' + KIND_TAG[g.kind] + '</span>' : '') +
+          '<span class="gsub">' + esc(g.sub) + '</span></span>' +
+        (soon ? '<span class="gstat soon">미출시</span>' : (done ? '<span class="gstat ok">✓ 완료</span>' : (clr ? '<span class="gstat">' + clr + ' 클리어</span>' : '<span class="gstat">미완료</span>'))) +
+      '</button>' +
+      '<div class="vlogo-grid' + (g.versions.length === 1 ? ' single' : '') + '">' + vstrip + '</div>' +
+      (sh ? '<div class="gprog"><span class="bar"><i style="width:' + p.toFixed(1) + '%;background:' + pctColor(p) + '"></i></span><span class="gprog-num"><b class="gcnt">' + esc(sm.dexName) + ' ' + sh.c + '/' + sm.n + '</b> ' + pctPill(sh.c, sm.n) + '</span></div>' : '') +
+    '</div>';
+  }).join('');
+
+  const heroCol = pctColor(ng.pct);
+  return '' +
+  '<div class="sec"><div class="card hero">' +
+    '<div class="sec-h" style="margin:0 0 8px"><h2>9세대 클리어 진행</h2><span class="sub">세대당 11.1% · 합계 100%</span></div>' +
+    '<div class="row hero-top" style="align-items:baseline">' +
+      '<span class="big hero-pct" style="color:' + heroCol + '">' + fmtPct(ng.pct) + '</span>' +
+      '<span class="muted hero-sub">/ 100%</span>' +
+      '<span class="right hero-dexnum"><b>' + dc + '</b><span class="muted"> / 1,025마리</span></span>' +
+    '</div>' +
+    '<div class="bar lg" style="margin-top:10px"><i style="width:' + ng.pct.toFixed(2) + '%;background:linear-gradient(90deg,#E05A47,' + heroCol + ')"></i></div>' +
+    '<div class="hero-stats">' +
+      '<div><b>' + ng.clearedGens + '/9</b><span>세대 클리어</span></div>' +
+      '<div><b>' + doneGroups + '/' + REAL_GROUPS.length + '</b><span>묶음 완료</span></div>' +
+      '<div><b>' + dc + '</b><span>포획 수</span></div>' +
+      '<div><b style="color:var(--gold)">' + ds + '</b><span>✦ 이로치</span></div>' +
+    '</div>' +
+    '<div class="genbars">' + genbars.join('') + '</div>' +
+    '<div class="small muted" style="margin-top:8px">총 9세대가 각각 1/9(11.1%) 비중으로 합산돼 100%가 돼요. 세대·버전·전국도감이 각자 독립적으로 기록됩니다.</div>' +
+  '</div></div>' +
+
+  '<div class="sec">' + partyCard + recCard + '</div>' + '<div class="sec"><button type="button" class="card ddaycard" style="width:100%;text-align:left" data-act="goto-check" data-sub="bank">' +
+    '<div><div class="dday pix js-dday">D-65</div><small class="js-ddayclock pix muted">00:00:00</small></div>' +
+    '<div class="dmeta"><b>포켓몬 뱅크 · 포켓무버 종료</b><span>2027-02-26 12:00 KST · 우선순위 체크리스트 보기 →</span></div>' +
+  '</button></div>' +
+
+  '<div class="sec"><div class="sec-h"><h2>지금 1순위</h2><span class="sub">2~3시간 컷</span></div>' +
+  '<button type="button" class="card priority-card" style="width:100%;text-align:left;display:block" data-act="goto-check" data-sub="bank">' +
+    '<div class="prio-row"><span class="prio-no">1</span><span>썬·문 특별체험판 → <b>지우개굴닌자</b> <span class="muted">(40~60분)</span></span></div>' +
+    '<div class="prio-row"><span class="prio-no">2</span><span>Z-A 코드 <b>CELEBRATE30TH</b> · <b>ENJ0YH0L1DAYS</b></span></div>' +
+    '<div class="prio-row"><span class="prio-no">3</span><span><b>얼루기</b> 1~2마리 → 뱅크 → HOME <span class="muted">(5분)</span></span></div>' +
+  '</button></div>' +
+
+  '<div class="sec"><div class="sec-h"><h2>세대별 도감 현황</h2><span class="sub">묶음 ' + doneGroups + '/' + REAL_GROUPS.length + ' · 클리어 ' + cleared + '/' + REAL_VERS + '</span></div>' +
+  '<div class="gcards">' + gcards + '</div></div>';
+}
+
+/* ───────── 전국도감 ───────── */
+function dexHTML(){
+  const u = ui.dex;
+  const gens = ['<button type="button" class="chip small ' + (u.gen === '' ? 'on' : '') + '" data-act="dex-gen" data-v="">전체</button>'];
+  for(let g = 1; g <= 9; g++) gens.push('<button type="button" class="chip small ' + (String(u.gen) === String(g) ? 'on' : '') + '" data-act="dex-gen" data-v="' + g + '">' + g + '세대</button>');
+  const types = ['', '노말', '불꽃', '물', '전기', '풀', '얼음', '격투', '독', '땅', '비행', '에스퍼', '벌레', '바위', '고스트', '드래곤', '악', '강철', '페어리'].map(function(t){ return '<option value="' + t + '"' + (u.type === t ? ' selected' : '') + '>' + (t || '타입 전체') + '</option>'; }).join('');
+  return '' +
+  '<div class="searchbox"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>' +
+  '<input id="dexQ" type="search" inputmode="search" autocomplete="off" enterkeyhint="search" placeholder="이름·초성·번호 검색 (피카츄 / ㅍㅋㅊ / 25)" value="' + esc(u.q) + '"></div>' +
+  '<div class="chips scroll">' + gens.join('') + '</div>' +
+  '<div class="filter-row">' +
+    '<select class="sel" data-sel="dex-type" aria-label="타입">' + types + '</select>' +
+    '<button type="button" class="tgl-chip ' + (u.uncaught ? 'on' : '') + '" data-act="dex-uncaught">미포획만</button>' +
+    '<button type="button" class="tgl-chip gold ' + (u.shiny ? 'on' : '') + '" data-act="dex-shiny">✦ 이로치만</button>' +
+    '<button type="button" class="tgl-chip reg ' + (u.regional ? 'on' : '') + '" data-act="dex-regional">리전폼</button>' +
+  '</div>' +
+  '<div class="count-line" id="dexCount"></div><div class="tap-hint">카드 탭 = 포획 토글 · 🔍 = 상세 정보</div>' +
+  '<div class="dexgrid" id="dexList"></div>';
+}
+function filterDex(){
+  const u = ui.dex; const q = String(u.q || '').trim().toLowerCase(); const qn = q.replace(/^#/, '');
+  const num = /^\d+$/.test(qn) ? parseInt(qn, 10) : null;
+  const out = [];
+  for(let id = 1; id <= 1025; id++){
+    const d = DEXA[id];
+    if(u.gen !== '' && d.gen !== +u.gen) continue;
+    if(u.type && d.t1 !== u.type && d.t2 !== u.type) continue;
+    if(u.uncaught && dexCaught(id)) continue;
+    if(u.shiny && !dexShiny(id)) continue;
+    if(u.regional && !REG_BY_ID[id]) continue;
+    if(q){
+      if(num !== null){ if(d.id !== num) continue; }
+      else if(!matchPokeQuery(d, q)) continue;
+    }
+    out.push(d);
+  }
+  return out;
+}
+function dexCardHTML(d){
+  const c = dexCaught(d.id), s = dexShiny(d.id);
+  const showShiny = s && ui.dex.shiny;
+  const rfs = REG_BY_ID[d.id];
+  const regDot = rfs ? '<span class="reg-dot" title="리전폼 ' + rfs.length + '종">리전</span>' : '';
+  return '<div class="dexcard' + (c ? ' caught' : ' uncaught') + (s ? ' shinyc' : '') + '" data-id="' + d.id + '">' +
+    '<button type="button" class="dex-card-btn" data-act="dex-quick-caught" data-id="' + d.id + '" aria-label="#' + d.id + ' ' + esc(d.ko) + (c ? ' 포획 해제' : ' 포획 체크') + '">' +
+      '<span class="no">#' + String(d.id).padStart(4, '0') + regDot + '</span>' +
+      '<span class="marks">' + '<span class="mk ball' + (c ? ' on' : ' off') + '">' + pokeballSvg(c, 16) + '</span>' + (s ? '<span class="mk s">✦</span>' : '') + '</span>' +
+      '<span class="dex-spr-wrap">' + spr(d.id, showShiny, 64) + '</span>' +
+      '<span class="nm">' + esc(d.ko) + '</span>' +
+      '<span class="ty">' + tpill(d.t1) + (d.t2 ? tpill(d.t2) : '') + '</span>' +
+    '</button>' +
+    '<button type="button" class="dex-mag" data-act="dex-open" data-id="' + d.id + '" aria-label="' + esc(d.ko) + ' 상세 정보">' +
+      '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="11" cy="11" r="6.5"/><path d="m19.5 19.5-3.5-3.5"/></svg>' +
+    '</button>' +
+  '</div>';
+}
+function updateDexList(){
+  const list = filterDex();
+  const el = $('#dexList'); if(!el) return;
+  el.innerHTML = list.map(dexCardHTML).join('') || '<div class="empty" style="grid-column:1/-1">조건에 맞는 포켓몬이 없어요.</div>';
+  const cnt = $('#dexCount'); if(cnt) cnt.innerHTML = '<b>' + list.length + '</b>마리 표시 · 포획 ' + derived.dc + '/1025 · ✦ 이로치 ' + derived.ds;
+}
+
+/* ───────── 버전 도감 ───────── */
+function gameChips(selected, act, withW){
+  return GCODES.map(function(c){
+    return '<button type="button" class="chip small ' + (c === selected ? 'on' : '') + '" data-act="' + act + '" data-g="' + c + '">' + esc(META_BY[c].name) + '</button>';
+  }).join('') + (withW ? '<button type="button" class="chip small ' + (selected === 'W' ? 'on' : '') + '" data-act="' + act + '" data-g="W">10세대 W</button>' : '');
+}
+function verHTML(){
+  const code = VER_BY[ui.game] ? ui.game : 'R';
+  const v = VER_BY[code]; const g = v.group; const sheet = sheetOf(code);
+  const gchips = VGROUPS.map(function(gg){
+    const on = gg.id === g.id; const done = gg.kind !== 'soon' && groupCleared(gg);
+    return '<button type="button" class="chip small gchip' + (on ? ' on' : '') + '" data-act="pick-group" data-g="' + gg.id + '">' + esc(gg.label) + (done ? ' <span class="gchk">✓</span>' : '') + '</button>';
+  }).join('');
+  const vtiles = g.versions.map(function(vv){
+    const st = hofState[vv.code]; const on = !!st.clear; const cur = vv.code === code;
+    return '<button type="button" class="vtile' + (cur ? ' on' : '') + (on ? ' done' : '') + '" data-act="pick-game" data-g="' + vv.code + '" aria-pressed="' + cur + '" aria-label="' + esc(vv.name) + (on ? ' 클리어' : '') + '">' +
+      '<span class="vtile-logo">' + (vv.logo ? '<img src="' + esc(vv.logo) + '" alt="" decoding="async">' : '<span class="vlogo-fallback">' + esc(vv.short) + '</span>') + (vv.lang ? '<span class="vlang ' + vv.lang.toLowerCase() + '">' + vv.lang + '</span>' : '') + '</span>' +
+      '<span class="vtile-nm">' + esc(vv.short) + '</span>' +
+      (on ? '<span class="vtile-ck">✓ 클리어</span>' : '') +
+    '</button>';
+  }).join('');
+  const headChips = '<div class="chips scroll">' + gchips + '</div><div class="vsel">' + vtiles + '</div>';
+  if(!sheet){
+    return headChips +
+      '<div class="card ghead">' +
+        '<div class="ghead-top">' + (v.logo ? '<div class="glogo-plate"><img src="' + esc(v.logo) + '" alt=""></div>' : '') +
+          '<div class="grow"><div class="ghead-lab">' + esc(g.label) + '</div><h2 class="pix">' + esc(v.name) + '</h2>' +
+          '<div class="small muted">' + esc(g.sub) + '</div></div>' +
+        '</div>' +
+        '<div class="notebox">아직 출시되지 않은 작품이에요. 명예의 전당 탭에서 TID·클리어 날짜·파티만 미리 적어 둘 수 있어요.</div>' +
+        wikiInfoHTML(code) +
+      '</div>';
+  }
+  const m = META_BY[sheet]; const dg = derived.gc[sheet]; const st = hofState[code]; const u = ui.ver;
+  const kinds = [['', '입수 전체'], ['야생', '야생'], ['진화', '진화'], ['게임 내 입수', '게임 내 입수'], ['특수(교환/이벤트/고정)', '특수(교환·이벤트·고정)'], ['상대판 독점(교환)', '상대판 독점(교환)']]
+    .map(function(k){ return '<option value="' + esc(k[0]) + '"' + (u.kind === k[0] ? ' selected' : '') + '>' + esc(k[1]) + '</option>'; }).join('');
+  const subs = dg.subs.length ? '<div class="subdex">' + dg.subs.map(function(s){
+    return '<div class="sd"><b>' + esc(s.k) + '</b><span class="bar"><i style="width:' + (s.n ? (s.c / s.n * 100).toFixed(1) : 0) + '%"></i></span><span>' + s.c + '/' + s.n + ' ' + pctStr(s.c, s.n) + '</span></div>';
+  }).join('') + '</div>' : '';
+  const shared = g.versions.length > 1 ? ' · 도감 진행은 ' + esc(g.label) + ' 묶음 공통 (' + esc(m.name) + ' 시트)' : '';
+  return headChips +
+  '<div class="card ghead">' +
+    '<div class="ghead-top">' +
+      (v.logo ? '<div class="glogo-plate"><img src="' + esc(v.logo) + '" alt=""></div>' : '') +
+      '<div class="grow"><div class="ghead-lab">' + esc(g.label) + (KIND_TAG[g.kind] ? ' · ' + KIND_TAG[g.kind] : '') + '</div>' +
+        '<h2 class="pix">' + esc(v.name) + '</h2>' +
+        '<div class="chips-inline">' +
+          (st.clear ? '<span class="status-chip ok">✓ 클리어' + (st.date ? ' ' + esc(st.date) : '') + '</span>' : '<span class="status-chip">미클리어</span>') +
+          (NOTE_SHORT[sheet] ? '<span class="status-chip warn" title="' + esc(m.note) + '">' + NOTE_SHORT[sheet] + '</span>' : '') +
+          (st.tid ? '<span class="status-chip">TID ' + esc(st.tid) + '</span>' : '') +
+        '</div>' +
+      '</div>' +
+    '</div>' +
+    '<div class="small muted" style="margin-top:8px">' + esc(m.dexName) + ' · ' + m.gen + '세대' + shared + '</div>' +
+    wikiInfoHTML(code) +
+    '<div class="stats"><div><b>' + m.n + '</b><span>도감 수록</span></div><div><b>' + dg.c + '</b><span>포획</span></div><div><b>' + (m.n - dg.c) + '</b><span>남음</span></div><div><b style="color:' + pctColor(pctVal(dg.c, m.n)) + '">' + pctStr(dg.c, m.n) + '</b><span>진행률</span></div></div>' +
+    '<div class="bar"><i style="width:' + (m.n ? (dg.c / m.n * 100).toFixed(2) : 0) + '%;background:' + pctColor(pctVal(dg.c, m.n)) + '"></i></div>' +
+    '<div class="row" style="margin-top:8px"><span class="small muted">✦ 이로치 ' + dg.s + '마리</span><button type="button" class="btn sm right" data-act="goto-hof-game">명예의 전당 파티 →</button></div>' +
+    subs +
+    (m.note ? '<div class="notebox">※ ' + esc(m.note) + '</div>' : '') +
+  '</div>' +
+  ((recTabList(code).length) ? ('<details class="ver-rec-fold"><summary class="ver-rec-sum"><b>추천 포켓몬</b><span class="small muted">기존 멤버 · 불도저 · 컨셉 · 낭만픽</span></summary>' + recSectionHTML(code, ui.rec || 'classic', {note:true}) + '</details>') : '') +
+  '<div class="searchbox"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>' +
+  '<input id="verQ" type="search" inputmode="search" autocomplete="off" enterkeyhint="search" placeholder="' + esc(v.name) + ' 도감에서 검색 (이름·초성·번호)" value="' + esc(u.q) + '"></div>' +
+  '<div class="filter-row">' +
+    '<select class="sel" data-sel="ver-kind" aria-label="입수 구분">' + kinds + '</select>' +
+    '<button type="button" class="tgl-chip ' + (u.uncaught ? 'on' : '') + '" data-act="ver-uncaught">미획득만</button>' +
+    '<button type="button" class="tgl-chip gold ' + (u.shiny ? 'on' : '') + '" data-act="ver-shiny">✦ 이로치만</button>' +
+  '</div>' +
+  '<div class="count-line" id="verCount"></div>' +
+  '<div class="vlist" id="verList"></div>';
+}
+function filterVer(){
+  const sheet = sheetOf(ui.game); if(!sheet) return [];
+  const u = ui.ver; const rows = ROWS[sheet]; const st = gameState[sheet];
+  const q = String(u.q || '').trim().toLowerCase(); const qn = q.replace(/^#/, ''); const num = /^\d+$/.test(qn) ? parseInt(qn, 10) : null;
+  const out = [];
+  for(let i = 0; i < rows.length; i++){
+    const r = rows[i]; const b = st[i];
+    if(u.kind && r.kind !== u.kind) continue;
+    if(u.uncaught && (b & 1)) continue;
+    if(u.shiny && !(b & 2)) continue;
+    if(q){
+      const d = DEXA[r.nat];
+      if(num !== null){ if(d.id !== num && r.local !== num) continue; }
+      else if(!matchPokeQuery(d, q)) continue;
+    }
+    out.push(r);
+  }
+  return out;
+}
+function updateVerList(){
+  const code = ui.game; const sheet = sheetOf(code); const el = $('#verList'); if(!el) return;
+  const m = sheet ? META_BY[sheet] : null; const dg = sheet ? derived.gc[sheet] : null; const st = sheet ? gameState[sheet] : null;
+  const list = filterVer();
+  el.innerHTML = list.map(function(r){
+    const b = st[r.i]; const c = !!(b & 1), s = !!(b & 2); const d = DEXA[r.nat];
+    const evoTargets = (d.kids || []).filter(function(kid){ return ROW_BY_NAT[sheet] && ROW_BY_NAT[sheet].has(kid); });
+    const evoBtn = evoTargets.length ? '<button type="button" class="tgl evo-btn" data-act="g-evolve" data-g="' + code + '" data-i="' + r.i + '" data-next="' + evoTargets[0] + '" title="' + esc(DEXA[evoTargets[0]].ko) + ' 진화 포획" aria-label="' + esc(DEXA[evoTargets[0]].ko) + ' 진화">↑</button>' : '';
+    const vrfs = regFormsForVer(r.nat, code);
+    const vregBadge = vrfs.length ? '<span class="kbadge reg ' + esc(vrfs[0].region) + '">' + esc(vrfs[0].regionLabel) + '폼</span>' : '';
+    const vSprHTML = vrfs.length ? regSpr(vrfs[0].idx, s && ui.ver.shiny, 48) : spr(r.nat, s && ui.ver.shiny, 48);
+    return '<div class="vrow' + (c ? ' caught' : ' uncaught') + '" data-row-i="' + r.i + '">' +
+      '<button type="button" class="vrow-spr" data-act="g-caught" data-g="' + code + '" data-i="' + r.i + '" aria-label="' + esc(d.ko) + ' 바로 포획">' + vSprHTML + '</button>' +
+      '<div class="vinfo" data-act="row-open" data-g="' + code + '" data-i="' + r.i + '" role="button" tabindex="0">' +
+        '<div class="l1"><span class="lno">#' + String(r.local).padStart(3, '0') + '</span><span class="vname">' + esc(d.ko) + '</span>' + vregBadge + kindBadge(r.kind) + (r.subdex ? '<span class="kbadge">' + esc(r.subdex) + '</span>' : '') + '</div>' +
+        '<div class="l2">' + esc(rowLine(r)) + '</div>' +
+      '</div>' +
+      '<div class="vtoggles">' +
+        evoBtn +
+        '<button type="button" class="tgl ball-tgl' + (c ? ' on' : '') + '" data-act="g-caught" data-g="' + code + '" data-i="' + r.i + '" aria-pressed="' + c + '" aria-label="일반 포획 체크">' + pokeballSvg(c, 22) + '</button>' +
+        '<button type="button" class="tgl shiny' + (s ? ' on' : '') + '" data-act="g-shiny" data-g="' + code + '" data-i="' + r.i + '" aria-pressed="' + s + '" aria-label="이로치 포획 체크">✦</button>' +
+      '</div>' +
+    '</div>';
+  }).join('') || '<div class="empty">' + (sheet ? '조건에 맞는 포켓몬이 없어요.' : '이 작품은 아직 도감 데이터가 없어요.') + '</div>';
+  const cnt = $('#verCount'); if(cnt && sheet) cnt.innerHTML = '<b>' + list.length + '</b>종 표시 · 포획 ' + dg.c + '/' + m.n + ' (' + pctStr(dg.c, m.n) + ') · ✦ 이로치 ' + dg.s;
+}
+
+/* ───────── 모달 ───────── */
+let modalCtx = null;
+function modalOpen(html){
+  const root = $('#modalRoot');
+  root.innerHTML = '<div class="mback" data-act="mback"><div class="modal" role="dialog" aria-modal="true">' + html + '</div></div>';
+  root.classList.add('open');
+  document.body.classList.add('modal-open');
+  root.scrollTop = 0;
+}
+function closeModal(){
+  const root = $('#modalRoot');
+  root.classList.remove('open'); root.innerHTML = '';
+  document.body.classList.remove('modal-open');
+  modalCtx = null;
+}
+
+function shortCond(c){
+  if(!c) return '';
+  let s = String(c).trim();
+  if(s.indexOf('리프의돌') >= 0 && s.indexOf('특수 바위') >= 0) return '리프의돌 / 이끼바위';
+  if(s.indexOf('얼음의돌') >= 0 && s.indexOf('특수 바위') >= 0) return '얼음의돌 / 얼음바위';
+  if(s.indexOf('페어리타입 기술 습득') >= 0) return '페어리기술 + 친밀도↑';
+  if(s.indexOf('레벨업 + 친밀도↑') === 0) return s.replace('레벨업 + 친밀도↑', '친밀도↑');
+  if(s.indexOf(' 또는 ') >= 0){
+    const parts = s.split(' 또는 ').map(function(x){ return x.trim(); });
+    return parts.slice(0, 2).join(' / ');
+  }
+  return s;
+}
+function evoArrowSVG(cond){
+  const label = shortCond(cond);
+  return '<div class="evo-edge">' +
+    '<svg class="evo-arrow-svg" viewBox="0 0 36 14" width="32" height="14" aria-hidden="true">' +
+      '<path d="M2 7H29" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>' +
+      '<path d="M24 2.5L31.5 7L24 11.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>' +
+    '</svg>' +
+    (label ? '<span class="evo-cond">' + esc(label) + '</span>' : '') +
+  '</div>';
+}
+function buildChain(id){
+  let root = id; const seen = new Set([id]);
+  while(DEXA[root].prevId && !seen.has(DEXA[root].prevId)){ root = DEXA[root].prevId; seen.add(root); }
+  function renderNode(cur){
+    const d = DEXA[cur];
+    const btn = '<button type="button" class="evo' + (cur === id ? ' cur' : '') + '" data-act="open-dex" data-id="' + cur + '">' +
+      spr(cur, false, 40) +
+      '<span class="evo-nm">' + esc(d.ko) + '</span>' +
+    '</button>';
+    const kids = d.kids || [];
+    if(!kids.length) return '<div class="evo-step">' + btn + '</div>';
+    if(kids.length === 1){
+      const k = kids[0];
+      return '<div class="evo-step">' + btn + '</div>' + evoArrowSVG(DEXA[k].cond) + renderNode(k);
+    }
+    const many = kids.length >= 4;
+    const branchRows = kids.map(function(k){
+      return '<div class="evo-branch-row">' + evoArrowSVG(DEXA[k].cond) + renderNode(k) + '</div>';
+    }).join('');
+    return '<div class="evo-step">' + btn + '</div><div class="evo-branches' + (many ? ' many' : '') + '">' + branchRows + '</div>';
+  }
+  const rootKids = (DEXA[root].kids || []).length;
+  return '<div class="evo-tree' + (rootKids >= 4 ? ' has-many' : '') + '">' + renderNode(root) + '</div>';
+}
+
+/* 도감 설명 섹션 (생태 · 기본 정보 · 공식 도감 설명 · 나무위키 바로가기) */
+function loreFixed1(v){ return (Math.round(v * 10) / 10).toFixed(1); }
+function dexLoreHTML(id, d){
+  const lo = LORE[id] || LORE[String(id)] || null;
+  const fl = (lo && lo.fl) ? lo.fl.filter(function(x){ return x && x[1]; }) : [];
+  const eco = (lo && lo.eco) ? String(lo.eco) : '';
+  let out = '';
+  const prose = function(t){
+    return String(t).split(/\n+/).map(function(p){ return '<p class="lore-p">' + esc(p) + '</p>'; }).join('');
+  };
+  const flRows = function(list){
+    return list.map(function(x){
+      return '<div class="lore-fl-row"><span class="lore-fl-ver">' + esc(x[0] || '도감') + '</span><span class="lore-fl-txt">' + esc(x[1]) + '</span></div>';
+    }).join('');
+  };
+
+  // 1) 생태 / 설명
+  if(eco){
+    out += '<div class="msec"><h4>생태</h4><div class="lore-prose">' + prose(eco) + '</div></div>';
+  } else if(fl.length){
+    out += '<div class="msec"><h4>생태 / 설명</h4><div class="lore-fl">' + flRows([fl[0]]) + '</div></div>';
+  } else {
+    out += '<div class="msec"><h4>생태 / 설명</h4><div class="small muted">생태·설명 정보가 아직 정리되지 않았어요. 아래 나무위키에서 더 볼 수 있어요.</div></div>';
+  }
+
+  // 2) 기본 정보
+  if(lo){
+    const items = [];
+    const add = function(k, v, wide){
+      if(v == null || v === '') return;
+      items.push('<div class="lore-item' + (wide ? ' wide' : '') + '"><span class="lk">' + esc(k) + '</span><span class="lv">' + v + '</span></div>');
+    };
+    if(lo.g) add('분류', esc(lo.g), true);
+    const hw = [];
+    if(lo.h != null) hw.push(esc(loreFixed1(+lo.h)) + 'm');
+    if(lo.w != null) hw.push(esc(loreFixed1(+lo.w)) + 'kg');
+    if(hw.length) add('키 · 무게', hw.join(' · '));
+    if(lo.cr != null) add('포획률', esc(String(lo.cr)));
+    if(lo.ab && lo.ab.length){
+      let v = esc(lo.ab.join(' · '));
+      if(lo.ha) v += ' <span class="sub">· 숨겨진 특성 ' + esc(lo.ha) + '</span>';
+      add('특성', v, true);
+    } else if(lo.ha){
+      add('특성', '<span class="sub">숨겨진 특성 </span>' + esc(lo.ha), true);
+    }
+    if(lo.sex && lo.sex.length === 2){
+      const m = lo.sex[0], f = lo.sex[1];
+      let v;
+      if(!m && !f) v = '성별 없음';
+      else if(!m) v = '암컷만 (100%)';
+      else if(!f) v = '수컷만 (100%)';
+      else v = '수컷 ' + m + '% · 암컷 ' + f + '%';
+      add('성비', esc(v));
+    }
+    if(lo.eg && lo.eg.length) add('알그룹', esc(lo.eg.join(', ')));
+    if(lo.hatch != null) add('부화 걸음수', esc(Number(lo.hatch).toLocaleString('ko-KR')) + '걸음');
+    if(lo.fr != null) add('기초 친밀도', esc(String(lo.fr)));
+    if(lo.j) add('일칭', esc(lo.j) + (lo.jr ? ' <span class="sub">' + esc(lo.jr) + '</span>' : ''));
+    if(d && d.en) add('영칭', esc(String(d.en).charAt(0) + String(d.en).slice(1).toLowerCase()));
+    if(items.length) out += '<div class="msec"><h4>기본 정보</h4><div class="lore-grid">' + items.join('') + '</div></div>';
+  }
+
+  // 3) 공식 도감 설명 — 생태가 있으면 전부, 없으면 첫 줄을 위 '생태 / 설명'에 썼으므로 나머지
+  const rest = eco ? fl : fl.slice(1);
+  if(rest.length){
+    out += '<div class="msec"><h4>공식 도감 설명</h4><div class="lore-fl">' + flRows(rest) + '</div></div>';
+  }
+
+  // 4) 나무위키 바로가기
+  const namu = 'https://namu.wiki/w/' + encodeURIComponent(d.ko);
+  out += '<div class="msec"><a class="lore-namu" href="' + esc(namu) + '" target="_blank" rel="noopener noreferrer">나무위키에서 더 보기 ↗</a>' +
+    '<div class="tiny muted" style="margin-top:5px;text-align:center">도감 설명·기본 정보 출처: 포켓몬 위키(pokemon.fandom.com/ko)</div></div>';
+  return out;
+}
+
+function openDexModal(id, shiny){ modalCtx = {type:'dex', id:id, shiny:!!shiny}; renderDexModal(); }
+function renderDexModal(){
+  if(!modalCtx || modalCtx.type !== 'dex') return;
+  const id = modalCtx.id; const d = DEXA[id];
+  const c = dexCaught(id), s = dexShiny(id);
+  const manC = !!(dexManual[id] & 1);
+  const gcCodes = [], gsCodes = [];
+  GCODES.forEach(function(code){ const r = ROW_BY_NAT[code].get(id); if(!r) return; const b = gameState[code][r.i]; if(b & 1) gcCodes.push(code); if(b & 2) gsCodes.push(code); });
+
+  const gl = [];
+  GCODES.forEach(function(code, gi){
+    const av = d.games.charAt(gi); const r = ROW_BY_NAT[code].get(id);
+    if(av === '0' && !r) return;
+    const m = META_BY[code];
+    gl.push('<div class="gl"><span class="gbadge sm">' + BADGE[code] + '</span><div class="gi"><b>' + esc(m.name) + '</b> ' +
+      (av === '2' ? '<span class="kbadge excl">◐ 상대판 독점</span>' : '') + (r ? ' ' + kindBadge(r.kind) : '') +
+      '<div class="gsub">' + (r ? esc(rowLine(r)) : '(시트 데이터 없음)') + '</div></div>' +
+      (r ? '<button type="button" class="gopen" data-act="go-ver-row" data-g="' + code + '" data-id="' + id + '">열기</button>' : '') + '</div>');
+  });
+
+  const hmLines = [];
+  Object.keys(HMD.games).forEach(function(code){
+    const gg = HMD.games[code]; const learned = [];
+    gg.moves.forEach(function(mv){ if(hmLearns(code, mv[0], id)) learned.push(mv[1]); });
+    if(learned.length) hmLines.push('<div class="hmline"><b>' + esc(META_BY[code].name) + '</b> — ' + esc(learned.join(', ')) + '</div>');
+  });
+
+  const html = '<div class="mhandle"></div>' +
+  '<button type="button" class="mclose-x" data-act="mclose" aria-label="닫기">×</button>' +
+  '<div class="mhead">' +
+    '<div class="pix muted small">#' + String(id).padStart(4, '0') + ' · ' + d.gen + '세대 · ' + esc(d.cls) + '</div>' +
+    '<div class="mname">' + esc(d.ko) + ' <span class="men-inline">' + esc(d.en) + '</span></div>' +
+    '<div class="typelist" style="margin-top:6px">' + tpill(d.t1) + tpill(d.t2) + '</div>' +
+  '</div>' +
+  '<div class="spr-duo">' +
+    '<div class="spr-col' + (c ? ' on' : '') + '">' +
+      '<div class="spr-stage">' + spr(id, false, 88) + '</div>' +
+      '<button type="button" class="tgl duo-btn ball' + (c ? ' on' : '') + '" data-act="dex-caught" data-id="' + id + '">' + pokeballSvg(c, 18) + ' 포획</button>' +
+    '</div>' +
+    '<div class="spr-col shiny' + (s ? ' on' : '') + '">' +
+      '<div class="spr-stage shiny"><span class="sh-spark">✦</span>' + spr(id, true, 88) + '</div>' +
+      '<button type="button" class="tgl duo-btn shiny' + (s ? ' on' : '') + '" data-act="dex-shiny-t" data-id="' + id + '">' + (s ? '✦ 포획' : '✦ 포획') + '</button>' +
+    '</div>' +
+  '</div>' +
+  '<div class="small muted" style="margin-top:8px">게임 체크 포획: ' + (gcCodes.length ? gcCodes.map(function(x){ return BADGE[x]; }).join(' · ') : '없음') +
+    ' · 직접 등록: ' + (manC ? 'O' : 'X') + (gsCodes.length ? ' · 이로치: ' + gsCodes.map(function(x){ return BADGE[x]; }).join(' · ') : '') + '</div>' +
+  '<div class="msec"><h4>진화</h4><div class="evoline">' + buildChain(id) + '</div></div>' +
+  regionalSectionHTML(id, '') +
+  dexLoreHTML(id, d) +
+  '<div class="msec"><h4>버전별 획득 경로 (18개 도감 시트)</h4><div class="gloc">' + (gl.join('') || '<div class="empty">수록된 게임이 없어요.</div>') + '</div></div>' +
+  '<div class="msec"><h4>비전기술(필드기술)로 배우는 게임</h4>' + (hmLines.join('') || '<div class="hmline">비전기술로 배우는 게임이 없어요.</div>') + '</div>' +
+  '<div class="mnav-row">' +
+    '<button type="button" class="mnav" data-act="dex-nav" data-id="' + (id - 1) + '"' + (id <= 1 ? ' disabled' : '') + '>‹ ' + (id > 1 ? esc(DEXA[id - 1].ko) : '이전') + '</button>' +
+    '<button type="button" class="mnav" data-act="dex-nav" data-id="' + (id + 1) + '"' + (id >= 1025 ? ' disabled' : '') + '>' + (id < 1025 ? esc(DEXA[id + 1].ko) : '다음') + ' ›</button>' +
+  '</div>';
+  modalOpen(html);
+}
+
+function openRowModal(code, i, shiny){ modalCtx = {type:'row', code:code, i:i, shiny:!!shiny}; renderRowModal(); }
+function renderRowModal(){
+  if(!modalCtx || modalCtx.type !== 'row') return;
+  const vcode = modalCtx.code, i = modalCtx.i;
+  const sheet = sheetOf(vcode) || vcode;
+  const row = ROWS[sheet][i]; const d = DEXA[row.nat];
+  const b = gameState[sheet][i]; const c = !!(b & 1), s = !!(b & 2);
+  let locs;
+  if(row.locs && row.locs.length){
+    locs = '<ul class="spawnlist">' + row.locs.map(function(l){ return '<li>' + esc(l) + '</li>'; }).join('') + '</ul>';
+  } else {
+    const parts = [row.summary, row.method, row.level, row.rate].filter(Boolean);
+    locs = '<div class="small muted">' + (parts.length ? esc(parts.join(' · ')) : '출현 장소 데이터가 없어요. (이 게임은 공개 야생 데이터가 없어 출현 장소가 비어 있습니다)') + '</div>';
+  }
+  const inParty = inPlay(vcode, row.nat);
+  const meta = [];
+  if(row.prev) meta.push('진화 전: ' + esc(row.prev) + (row.cond ? ' → ' + esc(row.cond) : ''));
+  if(row.method) meta.push('조우 방법: ' + esc(row.method));
+  if(row.level) meta.push('레벨: ' + esc(row.level));
+  if(row.rate) meta.push('출현률: ' + esc(row.rate));
+  if(row.summary && !(row.locs && row.locs.length)) meta.push('출현 장소: ' + esc(row.summary));
+  const html = '<div class="mhandle"></div>' +
+  '<button type="button" class="mclose-x" data-act="mclose" aria-label="닫기">×</button>' +
+  '<div class="mhead">' +
+    '<div class="pix muted small">' + esc(versionName(vcode)) + ' · 지방 #' + row.local + ' · 전국 #' + String(row.nat).padStart(4, '0') + '</div>' +
+    '<div class="mname">' + esc(d.ko) + ' <span class="men-inline">' + esc(d.en) + '</span></div>' +
+    '<div class="typelist" style="margin-top:6px">' + tpill(d.t1) + tpill(d.t2) + ' ' + kindBadge(row.kind) + (row.subdex ? ' <span class="kbadge">' + esc(row.subdex) + '</span>' : '') + '</div>' +
+  '</div>' +
+  '<div class="spr-duo">' +
+    '<div class="spr-col' + (c ? ' on' : '') + '">' +
+      '<div class="spr-stage">' + spr(row.nat, false, 88) + '</div>' +
+      '<button type="button" class="tgl duo-btn ball' + (c ? ' on' : '') + '" data-act="row-caught" data-g="' + vcode + '" data-i="' + i + '">' + pokeballSvg(c, 18) + ' 포획</button>' +
+    '</div>' +
+    '<div class="spr-col shiny' + (s ? ' on' : '') + '">' +
+      '<div class="spr-stage shiny"><span class="sh-spark">✦</span>' + spr(row.nat, true, 88) + '</div>' +
+      '<button type="button" class="tgl duo-btn shiny' + (s ? ' on' : '') + '" data-act="row-shiny" data-g="' + vcode + '" data-i="' + i + '">' + (s ? '✦ 포획' : '✦ 포획') + '</button>' +
+    '</div>' +
+  '</div>' +
+  '<div class="msec"><h4>진화</h4><div class="evoline">' + buildChain(row.nat) + '</div></div>' +
+  regionalSectionHTML(row.nat, vcode) +
+  '<div class="msec"><h4>입수 정보</h4>' + (meta.length ? meta.map(function(x){ return '<div class="small">' + x + '</div>'; }).join('') : '<div class="small muted">입수 정보가 없어요.</div>') + '</div>' +
+  '<div class="msec"><h4>출현 장소 전체' + (row.locs && row.locs.length ? ' (' + row.locs.length + '곳)' : '') + '</h4>' + locs + '</div>' +
+  '<div class="row" style="margin-top:10px;gap:8px">' +
+    '<button type="button" class="btn sm teal grow" data-act="add-party" data-g="' + vcode + '" data-id="' + row.nat + '"' + (inParty ? ' disabled' : '') + '>' + (inParty ? '이미 플레이 멤버' : '플레이 멤버에 추가') + '</button>' +
+    '<button type="button" class="btn sm grow" data-act="open-dex" data-id="' + row.nat + '">전국도감에서 보기</button>' +
+  '</div>' +
+  '<div class="mnav-row">' +
+    '<button type="button" class="mnav" data-act="row-nav" data-g="' + vcode + '" data-i="' + (i - 1) + '"' + (i <= 0 ? ' disabled' : '') + '>‹ ' + (i > 0 ? esc(DEXA[ROWS[sheet][i - 1].nat].ko) : '이전') + '</button>' +
+    '<button type="button" class="mnav" data-act="row-nav" data-g="' + vcode + '" data-i="' + (i + 1) + '"' + (i >= ROWS[sheet].length - 1 ? ' disabled' : '') + '>' + (i < ROWS[sheet].length - 1 ? esc(DEXA[ROWS[sheet][i + 1].nat].ko) : '다음') + ' ›</button>' +
+  '</div>';
+  modalOpen(html);
+  const modalEl = $('#modalRoot .modal'); if(modalEl) modalEl.scrollTop = 0;
+}
+
+function hofCovHTML(code){
+  const sheet = sheetOf(code);
+  const m = sheet ? META_BY[sheet] : null;
+  if(!sheet || !m.moves.length){
+    return '<div class="small muted">' + esc(versionName(code)) + ((!sheet || code === 'W') ? '은(는) 아직 미출시 작품 — 파티·TID·메모만 미리 적어 둘 수 있어요.' : '은(는) 비전기술이 없는 게임이에요' + (HMD.noHM[sheet] ? ' — ' + esc(HMD.noHM[sheet]) : '') + '.') + '</div>';
+  }
+  if(!HMD.games[sheet]){
+    return '<div class="small muted">' + esc(versionName(code)) + '은(는) 비전기술이 없는 게임이에요' + (HMD.noHM[sheet] ? ' — ' + esc(HMD.noHM[sheet]) : '') + '.</div>';
+  }
+  const cov = hmCoverage(sheet, code); const g = HMD.games[sheet];
+  if(!cov.party.length) return '<div class="small muted">아직 이 버전의 플레이 멤버가 없어요 — 위 슬롯을 채우거나 아래 추천에서 담으면 비전 기술 커버를 계산해 줄게요.</div>';
+  const chips = cov.moves.map(function(mv){
+    const on = cov.cov[mv].length > 0; const lab = g.moves.find(function(x){ return x[0] === mv; })[2];
+    return '<span class="hm-move ' + (on ? 'cov' : 'miss') + '"><span class="lab">' + esc(lab) + '</span>' + esc(MOVEKO[mv]) + '</span>';
+  }).join('');
+  return '<div class="hof-cov-h"><span class="k">파티 커버</span><b class="num">' + cov.covered.length + ' / ' + cov.moves.length + '</b>' +
+    (cov.missing.length ? '<span class="tag miss">빠진 기술 ' + esc(cov.missing.map(function(x){ return MOVEKO[x]; }).join(', ')) + '</span>' : '<span class="tag ok">전부 커버</span>') + '</div>' +
+    '<div class="hm-moves">' + chips + '</div>' +
+    (cov.missing.length ? '<button type="button" class="btn sm teal" data-act="goto-hm-game" data-g="' + code + '">빠진 기술 추천 보기 →</button>' : '');
+}
+const REC_TABS = [['classic','불도저'], ['concept','컨셉 파티'], ['underdog','낭만·약체']];
+/* 추천 파티 구성 — opts: {act:'rec-tab'|'home-rec-tab', head, note, home} */
+function recSectionHTML(code, rk, opts){
+  opts = opts || {};
+  const tabsAvail = recTabList(code);
+  if(!tabsAvail.length) return '<div class="recsec"><div class="rec-h"><b>' + (opts.head || '추천 파티 구성') + '</b><span class="small muted">이 작품은 아직 추천 파티 데이터가 없어요.</span></div></div>';
+  if(!tabsAvail.some(function(t){ return t[0] === rk; })) rk = tabsAvail.some(function(t){ return t[0] === 'classic'; }) ? 'classic' : tabsAvail[0][0];
+  const cur = recGet(code, rk);
+  if(!cur) return '<div class="recsec"><div class="rec-h"><b>' + (opts.head || '추천 파티 구성') + '</b><span class="small muted">추천 데이터를 찾지 못했어요.</span></div></div>';
+  const tabAct = opts.act || 'rec-tab';
+  const tabs = tabsAvail.map(function(k){
+    const on = rk === k[0];
+    return '<button type="button" class="rec-tab' + (on ? ' on' : '') + '" data-act="' + tabAct + '" data-k="' + k[0] + '" data-g="' + code + '" role="tab" aria-selected="' + on + '">' + k[1] + '</button>';
+  }).join('');
+  const full = playFull(code);
+  const rows = cur.m.map(function(pair){
+    const id = pair[0], why = pair[1]; const d = DEXA[id]; if(!d) return '';
+    const inParty = inPlay(code, id);
+    return '<div class="rec-row">' +
+      '<span class="rec-spr">' + spr(id, false, 44) + '</span>' +
+      '<span class="rec-info grow"><span class="rec-l1"><b>' + esc(d.ko) + '</b><span class="rec-no">#' + String(id).padStart(4, '0') + '</span></span>' +
+        '<span class="rec-why">' + esc(why) + '</span></span>' +
+      '<button type="button" class="rec-add" data-act="rec-add" data-g="' + code + '" data-id="' + id + '"' + (inParty || (full && !inParty) ? ' disabled' : '') + '>' + (inParty ? '담김' : (full ? '가득' : '+ 담기')) + '</button>' +
+    '</div>';
+  }).join('');
+  const pending = pendingLoad && pendingLoad.g === code && pendingLoad.k === rk;
+  const actions = pending
+    ? '<div class="rec-confirm"><span>지금 플레이 멤버 6칸을 이 구성으로 덮어쓸까요?</span><span class="row"><button type="button" class="btn sm primary" data-act="rec-load-confirm">덮어쓰기</button><button type="button" class="btn sm" data-act="rec-load-cancel">취소</button></span></div>'
+    : '<div class="rec-actions"><button type="button" class="btn sm teal" data-act="rec-load" data-g="' + code + '" data-k="' + rk + '">이 ' + cur.m.length + '마리로 플레이 멤버 채우기</button><span class="small muted">한 마리씩은 + 담기</span></div>';
+  const note = opts.note === false ? '' : '<div class="tiny muted" style="margin-top:8px">정석=불도저 기준(스타팅·전설 포함) · 컨셉=타입/테마 통일 · 약체=비주류·저평가 챌린지. 기존 멤버=처음에 잡혀 있던 시드. 모든 이름·도감번호는 전국도감(DEX) 기준이고 해당 묶음 도감에 수록된 종만 담았어요.</div>';
+  return '<div class="recsec">' +
+    '<div class="rec-h"><b>' + (opts.head || '추천 파티 구성') + '</b><span class="small muted">' + esc(cur.sub || '') + '</span></div>' +
+    '<div class="rec-tabs' + (tabsAvail.length >= 4 ? ' cols4' : (tabsAvail.length === 2 ? ' cols2' : '')) + '" role="tablist">' + tabs + '</div>' +
+    '<div class="rec-title">' + esc(cur.title) + '</div>' +
+    actions +
+    '<div class="rec-list">' + rows + '</div>' +
+    note +
+  '</div>';
+}
+function applyRecParty(code, kind){
+  const rec = recGet(code, kind); if(!rec) return;
+  const st = hofState[code];
+  st.party = [0,1,2,3,4,5].map(function(i){ const mm = rec.m[i]; return {id: mm ? mm[0] : null, nick:'', shiny:false}; });
+  userParty[code] = true;
+  saveHof(code); pendingLoad = null;
+  toast(rec.title + ' 6마리를 플레이 멤버에 담았어요');
+}
+function hofHTML(){
+  const code = VER_BY[ui.game] ? ui.game : 'R'; const v = VER_BY[code]; const g = v.group; const st = hofState[code];
+  const sheet = sheetOf(code);
+  const cleared = clearedCount();
+  const doneGroups = REAL_GROUPS.filter(groupCleared).length;
+  const board = VGROUPS.map(function(gg){
+    const soon = gg.kind === 'soon'; const done = !soon && groupCleared(gg); const clr = groupClearCount(gg);
+    const tiles = gg.versions.map(function(vv){
+      const s2 = hofState[vv.code]; const on = !!(s2 && s2.clear); const c = vv.code === code;
+      return '<button type="button" class="hbar-tile' + (on ? ' on' : '') + (c ? ' cur' : '') + '" data-act="pick-game" data-g="' + vv.code + '" aria-pressed="' + c + '" aria-label="' + esc(vv.name) + (on ? ' 클리어' : ' 미클리어') + '" title="' + esc(vv.name) + (on ? ' · 클리어' : ' · 미클리어') + '">' +
+        (vv.logo ? '<img src="' + esc(vv.logo) + '" alt="" loading="lazy" decoding="async">' : '<span class="vlogo-fallback sm">' + esc(vv.short) + '</span>') +
+        (on ? '<span class="hbar-dot">✓</span>' : '') +
+      '</button>';
+    }).join('');
+    return '<div class="hgroup' + (done ? ' done' : '') + (soon ? ' soon' : '') + '">' +
+      '<div class="hgroup-l"><span class="hg-gen">' + gg.gen + '세대</span><b>' + esc(groupShort(gg)) + '</b>' +
+        (soon ? '<span class="hg-tag soon">미출시</span>' : (done ? '<span class="hg-tag ok">✓ 완료</span>' : (clr ? '<span class="hg-tag">' + clr + ' 클리어</span>' : ''))) + '</div>' +
+      '<div class="hgroup-row">' + tiles + '</div>' +
+    '</div>';
+  }).join('');
+  const myParty = playParty(code);
+  const slots = myParty.map(function(p, i){
+    if(p.id && DEXA[p.id]){
+      const d = DEXA[p.id];
+      const sh = !!p.shiny;
+      return '<div class="slot full' + (sh ? ' shiny' : '') + '" data-act="slot-pick" data-i="' + i + '">' +
+        '<span class="rm" data-act="slot-clear" data-i="' + i + '" role="button" aria-label="' + (i + 1) + '번 슬롯 비우기">✕</span>' +
+        '<span class="sh-tgl' + (sh ? ' on' : '') + '" data-act="slot-shiny" data-i="' + i + '" role="button" aria-pressed="' + (sh ? 'true' : 'false') + '" aria-label="이로치 전환">✦</span>' +
+        spr(p.id, sh, 56) +
+        '<div class="smeta"><div class="sno">#' + String(p.id).padStart(4, '0') + (sh ? ' · 이로치' : '') + '</div><div class="sname">' + esc(d.ko) + '</div>' +
+        '<input class="nick" type="text" placeholder="별명" value="' + esc(p.nick) + '" data-nick="' + i + '" maxlength="12" autocomplete="off" enterkeyhint="done"></div>' +
+      '</div>';
+    }
+    return '<button type="button" class="slot" data-act="slot-pick" data-i="' + i + '"><span class="empty-msg"><span class="plus">+</span> ' + (i + 1) + '번 슬롯 · 비어 있음</span></button>';
+  }).join('');
+  const rk = ui.rec || 'classic';
+  const hasSeed = !!seedRec(code);
+  return '' +
+  '<div class="card hall-board">' +
+    '<div class="hall-h"><h2>클리어 현황</h2><span class="sub"><b class="num">' + cleared + '</b> / ' + REAL_VERS + ' <span class="muted small">· 묶음 ✓ ' + doneGroups + '/' + REAL_GROUPS.length + '</span></span></div>' +
+    board +
+  '</div>' +
+  '<div class="card hof-card">' +
+    '<div class="hof-head">' +
+      '<div class="hof-id">' +
+        (v.logo ? '<div class="glogo-plate hof-logo"><img src="' + esc(v.logo) + '" alt=""></div>' : '') +
+        '<div class="grow"><div class="hof-kicker">' + esc(g.label) + '</div>' +
+          '<h2 class="hof-name">' + esc(v.name) + '</h2>' +
+          '<p class="hof-dex">' + (sheet ? esc(META_BY[sheet].dexName) + ' · ' + META_BY[sheet].gen + '세대' : esc(g.sub)) + (st.clear && st.date ? ' · ' + esc(st.date) + ' 클리어' : '') + '</p></div>' +
+      '</div>' +
+      '<button type="button" class="clear-toggle' + (st.clear ? ' on' : '') + '" data-act="hof-clear" aria-pressed="' + (st.clear ? 'true' : 'false') + '">' + (st.clear ? '✓ 클리어' : '미클리어') + '</button>' +
+    '</div>' +
+    '<div class="hof-fields">' +
+      '<div class="field"><label for="hofTid">트레이너 ID</label><input type="text" inputmode="numeric" id="hofTid" value="' + esc(st.tid) + '" placeholder="예: 10000" autocomplete="off"></div>' +
+      '<div class="field"><label for="hofDate">클리어 날짜</label><input type="text" id="hofDate" value="' + esc(st.date) + '" placeholder="예: 26.01.29." autocomplete="off"></div>' +
+      '<div class="field memo"><label for="hofMemo">메모</label><input type="text" id="hofMemo" value="' + esc(st.memo) + '" placeholder="한 줄 메모 (예: 스타팅 리자몽 · 18시간 컷)" maxlength="90" autocomplete="off"></div>' +
+    '</div>' +
+    '<div class="hof-party-head"><b>플레이 멤버</b><span>' + (userParty[code] ? '내가 직접 정한 플레이 멤버 · 별명·클리어는 자동 저장' : '아직 직접 정하지 않음 — 슬롯을 편집하거나 아래 추천에서 담으세요') + '</span></div>' +
+    (!userParty[code] && hasSeed ? '<div class="hof-play-note">기존에 잡혀 있던 멤버는 아래 <b>추천 파티 구성 · 기존 멤버</b>에 있어요. 한 번에 담으려면 <b>이 ' + seedParty(code).length + '마리로 플레이 멤버 채우기</b>를 누르세요.</div>' : '') +
+    '<div class="slots">' + slots + '</div>' +
+    '<div id="hofCov">' + hofCovHTML(code) + '</div>' +
+    recSectionHTML(code, rk, {note:true}) +
+    '<div class="hof-foot"><button type="button" class="btn sm" data-act="hof-reset">엑셀 초기값으로 되돌리기</button><span class="small muted" style="margin-left:auto">수정하면 바로 저장돼요</span></div>' +
+  '</div>' +
+  '<div class="card memobox">' +
+    '<b>리셋병 방지 메모</b><br>' +
+    '· 도감작·리빙덱은 <b style="color:var(--ink)">기본 이름</b> — 나중에 후회 없음.<br>' +
+    '· 스토리 파티 별명은 10년 뒤에도 안 민망한 것만. 고민되면 기본 이름 (작명가에게 가면 무료 무제한 수정 가능).<br>' +
+    '· <b style="color:var(--ink)">TID 노가다 금지.</b> 1~6세대 5자리 하나 확률 1/65,536 — 처음 걸린 번호를 운명 번호로. 엑셀 기본 TID: R 10000 · 은 10000 · E 33333 · V 432001.' +
+  '</div>';
+}
+
+let pickSlot = 0;
+let pendingLoad = null;   // {g:버전코드, k:추천탭} — 덮어쓰기 확인 대기
+function openSlotPicker(i, code){
+  const c = code || ui.game;
+  const sh = sheetOf(c);
+  const v = VER_BY[c];
+  const defaultScope = sh ? 'ver' : (v && v.group && v.group.gen ? ('gen:' + v.group.gen) : 'all');
+  pickSlot = i; modalCtx = {type:'pick', i:i, code: c, q:'', scope: defaultScope}; renderPickModal();
+}
+function renderPickModal(){
+  const code = (modalCtx && modalCtx.code) ? modalCtx.code : ui.game;
+  const sh = sheetOf(code);
+  const cur = playParty(code)[pickSlot] || {id:null, nick:'', shiny:false};
+  const sc = modalCtx.scope || (sh ? 'ver' : 'all');
+  const scopeChips = [];
+  if(sh && ROWS[sh]){
+    scopeChips.push('<button type="button" class="chip small' + (sc === 'ver' ? ' on' : '') + '" data-act="pick-scope" data-s="ver">이 버전 (' + ROWS[sh].length + ')</button>');
+  }
+  scopeChips.push('<button type="button" class="chip small' + (sc === 'all' ? ' on' : '') + '" data-act="pick-scope" data-s="all">전체</button>');
+  for(let g = 1; g <= 9; g++){
+    scopeChips.push('<button type="button" class="chip small' + (sc === ('gen:' + g) ? ' on' : '') + '" data-act="pick-scope" data-s="gen:' + g + '">' + g + '세대</button>');
+  }
+  const html = '<div class="mhandle"></div>' +
+  '<div class="mhead"><div class="grow"><div class="pix muted small">' + esc(versionName(code)) + ' · 플레이 멤버 ' + (pickSlot + 1) + '번 슬롯</div><div class="mname" style="font-size:17px">포켓몬 선택</div></div>' +
+    (cur.id ? '<button type="button" class="btn sm" data-act="slot-clear-modal" data-i="' + pickSlot + '">비우기</button>' : '') +
+    '<button type="button" class="mclose-x" data-act="mclose" aria-label="닫기">×</button></div>' +
+  '<div class="searchbox"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>' +
+  '<input id="pickQ" type="search" inputmode="search" autocomplete="off" placeholder="이름·초성·번호 검색 (피카츄 / ㅍㅋㅊ / 25)" value="' + esc(modalCtx.q || '') + '"></div>' +
+  '<div class="chips scroll" style="margin-top:6px">' + scopeChips.join('') + '</div>' +
+  '<div class="count-line" id="pickCount"></div><div id="pickList"></div>' +
+  '<div class="pick-foot"><button type="button" class="btn sm" data-act="goto-hof-game" data-g="' + code + '">' + esc(versionName(code)) + ' 명예의 전당에서 편집 →</button></div>';
+  modalOpen(html);
+  updatePickList();
+}
+function updatePickList(){
+  const code = (modalCtx && modalCtx.code) ? modalCtx.code : ui.game;
+  const sh = sheetOf(code);
+  const sc = (modalCtx && modalCtx.scope) || (sh ? 'ver' : 'all');
+  const q = String(modalCtx.q || '').trim().toLowerCase(); const qn = q.replace(/^#/, ''); const num = /^\d+$/.test(qn) ? parseInt(qn, 10) : null;
+  const out = [];
+  if(sc === 'ver' && sh && ROWS[sh]){
+    const rows = ROWS[sh];
+    for(let k = 0; k < rows.length; k++){
+      const r = rows[k]; const d = DEXA[r.nat]; if(!d) continue;
+      if(q){
+        if(num !== null){ if(d.id !== num && r.local !== num) continue; }
+        else if(!matchPokeQuery(d, q)) continue;
+      }
+      out.push({d:d, local:r.local, code:code});
+    }
+  } else {
+    const genFilter = sc.indexOf('gen:') === 0 ? parseInt(sc.slice(4), 10) : null;
+    for(let id = 1; id <= 1025; id++){
+      const d = DEXA[id];
+      if(genFilter && d.gen !== genFilter) continue;
+      if(q){
+        if(num !== null){ if(d.id !== num) continue; }
+        else if(!matchPokeQuery(d, q)) continue;
+      }
+      out.push({d:d, local:null, code:code});
+    }
+  }
+  const el = $('#pickList'); if(!el) return;
+  el.innerHTML = out.map(function(item){
+    const d = item.d;
+    const vrfs = sc === 'ver' ? regFormsForVer(d.id, item.code) : [];
+    const sp = vrfs.length ? regSpr(vrfs[0].idx, false, 40) : spr(d.id, false, 40);
+    const numTxt = item.local !== null ? ('#' + String(item.local).padStart(3, '0') + ' · 전국 #' + d.id) : ('#' + String(d.id).padStart(4, '0'));
+    const t1 = vrfs.length ? vrfs[0].t1 : d.t1;
+    const t2 = vrfs.length ? vrfs[0].t2 : d.t2;
+    const regTag = vrfs.length ? ' <span class="kbadge reg ' + esc(vrfs[0].region) + '">' + esc(vrfs[0].regionLabel) + '</span>' : '';
+    return '<div class="learnrow" style="cursor:pointer" data-act="pick-species" data-id="' + d.id + '">' + sp +
+      '<div class="grow"><span class="lname">' + esc(d.ko) + '</span>' + regTag + ' <span class="lnat">' + numTxt + '</span> <span class="typelist" style="vertical-align:middle">' + tpill(t1) + (t2 ? tpill(t2) : '') + '</span></div>' +
+      '<span class="muted">›</span></div>';
+  }).join('') || '<div class="empty">찾는 포켓몬이 없어요.</div>';
+  const cnt = $('#pickCount');
+  const scopeLabel = sc === 'ver' ? '이 버전' : (sc.indexOf('gen:') === 0 ? sc.slice(4) + '세대' : '전체');
+  if(cnt) cnt.innerHTML = scopeLabel + ' <b>' + out.length + '</b>종 전체 표시' + (q ? ' (검색됨)' : '');
+}
+
+/* ───────── 비전기술 ───────── */
+function hmCoverage(sheet, verCode){
+  const g = HMD.games[sheet]; const moves = g.moves.map(function(mv){ return mv[0]; });
+  const party = playParty(verCode || sheet).filter(function(p){ return p.id; });
+  const cov = {}; moves.forEach(function(mv){ cov[mv] = []; });
+  party.forEach(function(p){ moves.forEach(function(mv){ if(hmLearns(sheet, mv, p.id)) cov[mv].push(p.id); }); });
+  const covered = moves.filter(function(mv){ return cov[mv].length > 0; });
+  const missing = moves.filter(function(mv){ return cov[mv].length === 0; });
+  return {moves:moves, cov:cov, covered:covered, missing:missing, party:party};
+}
+function hmMinCombo(code, missingMoves){
+  if(!missingMoves.length) return [];
+  const m = missingMoves.length; const full = (1 << m) - 1;
+  const solve = function(rows){
+    const bestByMask = new Map();
+    rows.forEach(function(r){
+      let mask = 0;
+      for(let k = 0; k < m; k++){ if(hmLearns(code, missingMoves[k], r.nat)) mask |= (1 << k); }
+      if(!mask) return;
+      const prev = bestByMask.get(mask);
+      if(prev == null || r.nat < prev) bestByMask.set(mask, r.nat);
+    });
+    const dp = new Array(1 << m).fill(null); dp[0] = [];
+    bestByMask.forEach(function(pid, mask){
+      for(let s = full; s >= 0; s--){
+        if(dp[s] === null) continue;
+        const ns = s | mask;
+        const cand = dp[s].concat([pid]);
+        if(dp[ns] === null || cand.length < dp[ns].length || (cand.length === dp[ns].length && cand.join(',') < dp[ns].join(','))) dp[ns] = cand;
+      }
+    });
+    return dp[full] || [];
+  };
+  /* 전설·환상은 빼고 먼저 (실제로 데려갈 수 있는 일반 포켓몬 위주). 그래도 안 되면 전체로. */
+  const normal = ROWS[code].filter(function(r){ return DEXA[r.nat].cls === '일반'; });
+  const a = solve(normal); if(a.length) return a;
+  return solve(ROWS[code]);
+}
+function hmHTML(){
+  let code = ui.hmGame; if(!VER_BY[code] || !sheetOf(code)) code = 'HG';
+  const sheet = sheetOf(code) || 'HG';
+  const v = VER_BY[code]; const grp = v.group;
+  const m = META_BY[sheet]; const hg = HMD.games[sheet];
+  const gchips = REAL_GROUPS.map(function(gg){
+    const on = gg.id === grp.id;
+    return '<button type="button" class="chip small ' + (on ? 'on' : '') + '" data-act="hm-game" data-g="' + primaryOf(gg) + '">' + esc(gg.label) + '</button>';
+  }).join('');
+  const vers = grp.versions.length > 1 ? '<div class="chips hm-vers">' + grp.versions.map(function(vv){
+    return '<button type="button" class="chip small ' + (vv.code === code ? 'on' : '') + '" data-act="hm-ver" data-g="' + vv.code + '">' + esc(vv.short) + '</button>';
+  }).join('') + '</div>' : '';
+  const chips = '<div class="chips scroll">' + gchips + '</div>' + vers;
+
+  if(!hg){
+    return chips + '<div class="card"><div class="row"><span class="gbadge">' + BADGE[sheet] + '</span><h2 class="pix" style="font-size:16px">' + esc(v.name) + '</h2></div>' +
+      '<div class="hm-summary" style="margin-top:8px">이 게임은 비전머신(HM)이 없어요.</div>' +
+      '<div class="small muted">' + esc(HMD.noHM[sheet] || '') + '</div></div>';
+  }
+
+  const cov = hmCoverage(sheet, code);
+  const combos = hmMinCombo(sheet, cov.missing);
+  const g = hg;
+  const moveChips = g.moves.map(function(mv){
+    const on = cov.cov[mv[0]].length > 0; const sel = ui.hm.moves.indexOf(mv[0]) !== -1;
+    return '<button type="button" class="hm-move ' + (on ? 'cov' : 'miss') + (sel ? ' sel' : '') + '" data-act="hm-move" data-mv="' + mv[0] + '" aria-pressed="' + sel + '"><span class="lab">' + esc(mv[2]) + '</span>' + esc(mv[1]) + ' ' + (on ? '✓' : '✕') + '</button>';
+  }).join('');
+
+  let comboHTML;
+  if(cov.missing.length === 0){
+    comboHTML = '<div class="hm-summary">현재 파티만으로 모든 필드 기술 커버! 추가 0마리.</div>';
+  } else if(!combos.length){
+    comboHTML = '<div class="small muted">빠진 기술을 배우는 포켓몬이 이 게임 도감 안에 없어요.</div>';
+  } else {
+    const partyFull = playFull(code);
+    comboHTML = '<div class="hm-summary">빠진 기술 <b>' + cov.missing.length + '</b>개를 덮는 최소 <b>' + combos.length + '</b>마리 <span class="muted small">(이 게임 도감 안에서)</span></div><div class="combo">' +
+      combos.map(function(pid){
+        const learns = cov.missing.filter(function(mv){ return hmLearns(sheet, mv, pid); });
+        const inParty = inPlay(code, pid);
+        const d = DEXA[pid];
+        return '<div class="combo-item">' + spr(pid, false, 56) +
+          '<div class="grow"><div class="cname">' + esc(d.ko) + ' <span class="lnat">#' + String(pid).padStart(4, '0') + '</span></div>' +
+          '<div class="mchips">' + learns.map(function(mv){ return '<span class="mchip on">' + esc(MOVEKO[mv]) + '</span>'; }).join('') + '</div></div>' +
+          '<button type="button" class="add-btn" data-act="hm-add" data-g="' + code + '" data-id="' + pid + '"' + (inParty || partyFull ? ' disabled' : '') + '>' + (inParty ? '파티에 있음' : (partyFull ? '파티 가득' : '+ 파티')) + '</button></div>';
+      }).join('') + '</div>';
+  }
+
+  const moveDetails = g.moves.map(function(mv){
+    const ids = hg.learners[mv[0]] || [];
+    const shown = ids.slice(0, 80);
+    return '<details class="movedet"><summary><span class="lab">' + esc(mv[2]) + '</span><span class="nm">' + esc(mv[1]) + '</span><span class="muted small">' + ids.length + '종</span><span class="arrow">▸</span></summary>' +
+      '<div class="mbody"><div class="wrap">' + shown.map(function(pid){ return '<button type="button" class="chip small" data-act="open-dex" data-id="' + pid + '">' + esc(DEXA[pid].ko) + '</button>'; }).join('') + '</div>' +
+      (ids.length > shown.length ? '<div class="small muted" style="margin-top:6px">외 ' + (ids.length - shown.length) + '종 — 위 검색으로 찾아보세요.</div>' : '') + '</div></details>';
+  }).join('');
+
+  return chips +
+  '<div class="card" style="margin-bottom:10px">' +
+    '<div class="row"><span class="gbadge">' + BADGE[sheet] + '</span><h2 class="pix" style="font-size:16px">' + esc(v.name) + ' · 필수 필드 기술 ' + cov.moves.length + '개</h2></div>' +
+    '<div class="small muted" style="margin-top:2px">기준 파티 = [' + esc(v.name) + '] 내 플레이 멤버 ' + cov.party.length + '마리 · 기술 칩을 누르면 아래 배우는 포켓몬이 걸러져요</div>' +
+    '<div class="hm-moves">' + moveChips + '</div>' +
+    '<div class="hm-summary">현재 파티 커버 <b>' + cov.covered.length + '/' + cov.moves.length + '</b>' +
+      (cov.missing.length ? ' — 빠진 기술: <b style="color:var(--bad)">' + esc(cov.missing.map(function(x){ return MOVEKO[x]; }).join(', ')) + '</b>' : ' — 전부 커버!') + '</div>' +
+    comboHTML +
+    '<div class="small muted" style="margin-top:8px">' + esc(HMD.extra.note) + '</div>' +
+  '</div>' +
+  '<div class="card" style="margin-bottom:10px">' +
+    '<div class="sec-h" style="margin-bottom:6px"><h2>포켓몬별 배우는 기술</h2><span class="sub">' + esc(m.name) + ' 도감 기준</span></div>' +
+    '<div class="searchbox"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>' +
+    '<input id="hmQ" type="search" inputmode="search" autocomplete="off" placeholder="포켓몬 이름·번호 검색" value="' + esc(ui.hm.q) + '"></div>' +
+    '<div class="count-line" id="hmCount"></div><div id="hmList"></div>' +
+  '</div>' +
+  '<div class="sec-h"><h2>기술별 배우는 포켓몬</h2><span class="sub">펼쳐서 보기</span></div>' + moveDetails;
+}
+function updateHmList(){
+  const code = ui.hmGame; const sheet = sheetOf(code); const hg = sheet ? HMD.games[sheet] : null; if(!hg) return;
+  const q = String(ui.hm.q || '').trim().toLowerCase(); const qn = q.replace(/^#/, ''); const num = /^\d+$/.test(qn) ? parseInt(qn, 10) : null;
+  const sel = ui.hm.moves; const rows = ROWS[sheet]; const res = [];
+  for(let j = 0; j < rows.length; j++){
+    const r = rows[j];
+    if(sel.length && !sel.every(function(mv){ return hmLearns(sheet, mv, r.nat); })) continue;
+    if(q){
+      const d = DEXA[r.nat];
+      if(num !== null){ if(d.id !== num) continue; }
+      else if(!matchPokeQuery(d, q)) continue;
+    }
+    res.push(r);
+  }
+  const shown = res.slice(0, 80); const full = playFull(code);
+  const cnt = $('#hmCount'); const el = $('#hmList'); if(!el) return;
+  cnt.innerHTML = '조건에 맞는 <b>' + res.length + '</b>종' + (res.length > shown.length ? ' (상위 80종 표시 — 검색으로 좁혀보세요)' : '') + (sel.length ? ' · 선택 기술: ' + esc(sel.map(function(x){ return MOVEKO[x]; }).join(', ')) : '');
+  el.innerHTML = shown.map(function(r){
+    const d = DEXA[r.nat]; const inParty = inPlay(code, r.nat);
+    const chips = hg.moves.map(function(mv){ return '<span class="mchip ' + (hmLearns(sheet, mv[0], r.nat) ? 'on' : 'off') + '">' + esc(mv[1]) + '</span>'; }).join('');
+    return '<div class="learnrow">' + spr(r.nat, false, 40) +
+      '<div class="grow"><div><span class="lname">' + esc(d.ko) + '</span> <span class="lnat">#' + String(r.nat).padStart(4, '0') + '</span></div><div class="mchips">' + chips + '</div></div>' +
+      '<button type="button" class="add-btn" data-act="hm-add" data-g="' + code + '" data-id="' + r.nat + '"' + (inParty || full ? ' disabled' : '') + '>' + (inParty ? '파티에 있음' : (full ? '가득' : '+ 파티')) + '</button></div>';
+  }).join('') || '<div class="empty">조건에 맞는 포켓몬이 없어요.</div>';
+}
+
+/* ───────── 체크(뱅크 / 미스어블) ───────── */
+function chkItemHTML(kind, it, tier, done){
+  const due = it.due ? '<span class="badge due js-due" data-due="' + it.due + '">' + dueText(it.due) + '</span>' : '';
+  const tag = (it.tag && it.tag !== it.cat) ? '<span class="badge">' + esc(it.tag) + '</span>' : '';
+  return '<div class="chkitem' + (done ? ' done' : '') + '" data-act="chk-toggle" data-k="' + kind + '" data-id="' + it.id + '" role="checkbox" aria-checked="' + done + '" tabindex="0">' +
+    '<span class="chkbox" aria-hidden="true">✓</span>' +
+    '<div class="grow"><div class="ctitle">' + esc(it.title) + '</div>' +
+      '<div class="cmeta">' + (tier ? '<span class="badge tier">' + tier + '순위</span>' : '') + (it.cat ? '<span class="badge cat">' + esc(it.cat) + '</span>' : '') + (it.badge ? '<span class="badge">' + esc(it.badge) + '</span>' : '') + tag + due + '</div>' +
+      '<div class="cdetail">' + esc(it.detail) + '</div></div></div>';
+}
+function bankHTML(){
+  const B = CHECKS.bank;
+  const total = B.tiers.reduce(function(a, t){ return a + t.items.length; }, 0);
+  const done = B.tiers.reduce(function(a, t){ return a + t.items.filter(function(it){ return bkState.has(it.id); }).length; }, 0);
+  let h = '<div class="card bank-banner"><div><div class="big pix js-dday">D-65</div><small class="js-ddayclock pix muted">00:00:00</small></div>' +
+    '<div class="grow"><b>포켓몬 뱅크 · 포켓무버 종료</b><div class="small muted">2027-02-26 12:00 KST</div>' +
+    '<div class="small" style="margin-top:4px"><b>' + done + '/' + total + '</b> 체크</div>' +
+    '<div class="bar" style="margin-top:4px"><i style="width:' + (total ? done / total * 100 : 0) + '%"></i></div></div></div>' +
+    '<div class="small muted" style="margin:0 2px 8px">' + esc(B.intro) + '</div>';
+  B.tiers.forEach(function(t){
+    h += '<div class="tier-h"><h3>' + esc(t.title) + '</h3><span class="tsub">' + esc(t.sub || '') + '</span></div>';
+    t.items.forEach(function(it){ h += chkItemHTML('bk', it, t.tier, bkState.has(it.id)); });
+  });
+  h += '<div class="card note-card" style="margin-top:12px"><h3>1~2월 수업 스케줄 현실</h3><ul>' + B.notes.schedule.map(function(x){ return '<li>' + esc(x) + '</li>'; }).join('') + '</ul></div>';
+  h += '<div class="card note-card" style="margin-top:10px"><h3>보유 3DS 4대</h3><div class="dev">' + B.notes.devices.map(function(d){
+    return '<div><b>' + esc(d.name) + '</b><span class="dtag">' + esc(d.tag) + '</span><p>' + esc(d.detail) + '</p></div>';
+  }).join('') + '</div></div>';
+  h += '<div style="margin-top:10px">' + B.notes.corrections.map(function(x){ return '<div class="corr">※ ' + esc(x) + '</div>'; }).join('') + '</div>';
+  return h;
+}
+function missHTML(){
+  const u = ui.check; const groups = CHECKS.miss;
+  const countOf = function(g){ return g.items.filter(function(it){ return msState.has(it.id); }).length; };
+  const total = groups.reduce(function(a, g){ return a + g.items.length; }, 0);
+  const done = groups.reduce(function(a, g){ return a + countOf(g); }, 0);
+  let chips = '<div class="chips scroll"><button type="button" class="chip small ' + (u.mg === 'all' ? 'on' : '') + '" data-act="chk-mg" data-v="all">전체 <span class="cnt">' + done + '/' + total + '</span></button>';
+  GCODES.forEach(function(code){
+    const g = groups.find(function(x){ return x.g === code; }); if(!g) return;
+    chips += '<button type="button" class="chip small ' + (u.mg === code ? 'on' : '') + '" data-act="chk-mg" data-v="' + code + '">' + esc(META_BY[code].name) + ' <span class="cnt">' + countOf(g) + '/' + g.items.length + '</span></button>';
+  });
+  chips += '</div>';
+  const list = u.mg === 'all' ? groups : groups.filter(function(g){ return g.g === u.mg; });
+  let body = '';
+  list.forEach(function(g){
+    if(u.mg === 'all'){
+      body += '<div class="tier-h"><span class="gbadge sm">' + BADGE[g.g] + '</span><h3>' + esc(META_BY[g.g].name) + '</h3><span class="tsub">' + countOf(g) + '/' + g.items.length + ' 체크</span></div>';
+    }
+    g.items.forEach(function(it){ body += chkItemHTML('ms', it, 0, msState.has(it.id)); });
+  });
+  return chips + (body || '<div class="empty">항목이 없어요.</div>');
+}
+function eventHTML(){
+  const f = ui.check.evf || 'all';
+  const total = EVENTS.items.length;
+  const done = EVENTS.items.filter(function(it){ return evState.has(it.id); }).length;
+  const shinyN = EVENTS.items.filter(function(it){ return it.shiny; }).length;
+  const list = EVENTS.items.filter(function(it){
+    if(f === 'shiny' && !it.shiny) return false;
+    if(f === 'todo' && evState.has(it.id)) return false;
+    return true;
+  });
+  return '<div class="card" style="margin-bottom:10px">' +
+    '<div class="row" style="margin-bottom:6px"><h2 class="pix" style="font-size:16px">' + esc(EVENTS.title) + '</h2><span class="right small muted">HOME 대피 <b>' + done + '/' + total + '</b></span></div>' +
+    '<div class="bar" style="margin-bottom:6px"><i style="width:' + (total ? (done / total * 100).toFixed(1) : 0) + '%"></i></div>' +
+    '<div class="small muted">' + esc(EVENTS.note) + '</div>' +
+  '</div>' +
+  '<div class="chips">' +
+    '<button type="button" class="chip small ' + (f === 'all' ? 'on' : '') + '" data-act="ev-filter" data-v="all">전체 ' + total + '</button>' +
+    '<button type="button" class="chip small ' + (f === 'shiny' ? 'on' : '') + '" data-act="ev-filter" data-v="shiny">✦ 이로치 ' + shinyN + '</button>' +
+    '<button type="button" class="chip small ' + (f === 'todo' ? 'on' : '') + '" data-act="ev-filter" data-v="todo">미대피 ' + (total - done) + '</button>' +
+  '</div>' +
+  '<div class="ev-grid">' + (list.map(function(it){
+    const d = evState.has(it.id);
+    return '<div class="ev-card' + (it.shiny ? ' shiny' : '') + (d ? ' done' : '') + '" data-act="ev-toggle" data-id="' + it.id + '" role="checkbox" aria-checked="' + d + '" tabindex="0">' +
+      '<div class="ev-top"><span class="ev-row">' + it.row + '행</span><span class="ev-chk">✓</span></div>' +
+      spr(it.dex, it.shiny, 64) +
+      '<div class="ev-name">' + (it.shiny ? '✦ ' : '') + esc(it.name) + '</div>' +
+      '<div class="ev-sub">#' + String(it.dex).padStart(4, '0') + ' · ' + esc(it.memo) + '</div>' +
+      '<span class="ev-tag">' + esc(it.tag) + '</span>' +
+    '</div>';
+  }).join('') || '<div class="empty" style="grid-column:1/-1">해당하는 포켓몬이 없어요.</div>') + '</div>';
+}
+function checkHTML(){
+  const u = ui.check;
+  const body = u.sub === 'event' ? eventHTML() : (u.sub === 'miss' ? missHTML() : bankHTML());
+  return '<div class="subtabs">' +
+    '<button type="button" class="subtab ' + (u.sub === 'bank' ? 'on' : '') + '" data-act="chk-sub" data-v="bank">뱅크 D-day</button>' +
+    '<button type="button" class="subtab ' + (u.sub === 'event' ? 'on' : '') + '" data-act="chk-sub" data-v="event">배포 박스</button>' +
+    '<button type="button" class="subtab ' + (u.sub === 'miss' ? 'on' : '') + '" data-act="chk-sub" data-v="miss">미스어블</button>' +
+  '</div>' + body;
+}
+
+/* ───────── 백업 · 설정 ───────── */
+let pendingImport = null;
+function stateCounts(){
+  const c = {dex:0, game:0, hof:0, play:0, ms:0, bk:0, ev:0};
+  Storage.keys().forEach(function(k){
+    if(k.indexOf('pk.d.') === 0) c.dex++;
+    else if(k.indexOf('pk.g.') === 0) c.game++;
+    else if(k.indexOf('pk.hof.') === 0){ c.hof++; const code = k.slice(7); if(userParty[code]) c.play++; }
+    else if(k.indexOf('pk.ms.') === 0) c.ms++;
+    else if(k.indexOf('pk.bk.') === 0) c.bk++;
+    else if(k.indexOf('pk.ev.') === 0) c.ev++;
+  });
+  return c;
+}
+/* 스냅샷({pk.* 키: 문자열값})을 로컬에 합친다 — 가져오기·클라우드 동기화 공용. 반환값: 반영한 키 수 */
+function importSnapshot(map, opts){
+  opts = opts || {};
+  if(!map || typeof map !== 'object') return 0;
+  let n = 0;
+  Object.keys(map).forEach(function(k){
+    if(!Storage.validKey(k) || typeof map[k] !== 'string') return;
+    try{ localStorage.setItem(k, map[k]); n++; }catch(e){}
+  });
+  if(n){ initState(); recompute(); }
+  return n;
+}
+function openBackup(){ pendingImport = null; modalCtx = {type:'backup'}; renderBackup(); }
+function renderBackup(){
+  const c = stateCounts();
+  const html = '<div class="mhandle"></div>' +
+  '<div class="mhead"><div class="grow"><div class="mname pix" style="font-size:18px">백업 · 설정</div>' +
+    '<div class="small muted">체크 기록을 JSON으로 내보내고 불러올 수 있어요. GitHub Pages(sdhokor/pokedex)로 옮겨도 같은 JSON 그대로 이식됩니다.</div></div>' +
+    '<button type="button" class="mclose-x" data-act="mclose" aria-label="닫기">×</button></div>' +
+  '<div class="bk-sec"><h4>진행률 JSON</h4>' +
+    '<div class="small" style="margin-bottom:8px">전국도감 직접 등록 ' + c.dex + ' · 버전 체크 ' + c.game + '블록 · 명예의 전당 ' + c.hof + '(플레이 멤버 ' + c.play + ') · 배포 HOME ' + c.ev + ' · 미스어블 ' + c.ms + ' · 뱅크 ' + c.bk + '</div>' +
+    '<div class="row" style="gap:8px;flex-wrap:wrap">' +
+      '<button type="button" class="btn primary" data-act="export-json">JSON 내보내기</button>' +
+      '<label class="btn file-label">JSON 불러오기<input type="file" id="impFile" accept=".json,application/json"></label>' +
+    '</div>' +
+    '<div class="small muted" style="margin-top:6px">내보내면 파일로 저장/공유 시트가 열려요. 불러오기는 지금 값을 덮어써요.</div>' +
+    (pendingImport ? '<div class="bk-sec" style="margin-top:8px;border-color:var(--warn)"><div class="small"><b>' + Object.keys(pendingImport.valid).length + '개 항목</b>을 불러와 지금 기록에 덮어쓸까요?' + (pendingImport.invalid ? ' (허용되지 않는 키 ' + pendingImport.invalid + '개 무시)' : '') + '</div>' +
+      '<div class="row" style="margin-top:6px;gap:8px"><button type="button" class="btn sm primary" data-act="import-apply">적용</button><button type="button" class="btn sm" data-act="import-cancel">취소</button></div></div>' : '') +
+  '</div>' +
+  '<div class="bk-sec"><h4>리셋병 방지 메모</h4><div class="small" style="line-height:1.6">' +
+    '· <b>도감작·리빙덱은 기본 이름</b> — 안 질리고 검색·정리 깔끔, 나중에 후회 없음.<br>' +
+    '· <b>스토리 파티 별명</b>은 10년 뒤에도 안 민망한 고전·신화·테마급만. 고민되면 기본 이름. (작명가에게 가면 무료 무제한 수정 가능 — 별명 때문에 세이브 리셋할 필요 0%)<br>' +
+    '· <b>TID 노가다 금지</b> — 1~6세대에서 원하는 5자리 하나 확률 1/65,536. 처음 걸린 번호를 내 운명 번호로. 엑셀 TID: R 10000 · 은 10000 · E 33333 · V 432001.' +
+  '</div></div>' +
+  '<div class="bk-sec"><h4>저장 · 동기화</h4><div class="small" style="line-height:1.6">' +
+    '저장 위치: 이 브라우저의 localStorage <b>pk.*</b> 키 · 화면 상태는 sessionStorage pk.ui<br>' +
+    '<span class="small muted">' + esc(STORAGE_KEYS.dex) + '<br>' + esc(STORAGE_KEYS.game) + '<br>' + esc(STORAGE_KEYS.hof) + '<br>' + esc(STORAGE_KEYS.miss) + ' · ' + esc(STORAGE_KEYS.bank) + ' · ' + esc(STORAGE_KEYS.event) + '</span><br>' +
+    '클라우드 동기화: ' + (syncStatusText()) + '<br>' +
+    '<span class="small muted">배포: GitHub Pages ' + esc((window.PK_CONFIG && window.PK_CONFIG.pagesUrl) || 'https://sdhokor.github.io/pokedex/') + ' (' + esc((window.PK_CONFIG && window.PK_CONFIG.repo) || 'sdhokor/pokedex') + ') · 동기화 어댑터는 sync.js 참고</span>' +
+  '</div></div>' +
+  '<div class="bk-sec"><h4>잠금 · PIN</h4>' + pinSettingsHTML() + '</div>' +
+  '<div class="bk-sec"><h4>데이터 · 출처</h4><div class="small muted" style="line-height:1.6">' +
+    '· 원본: pokemon project.xlsm (Google Drive 정본 · 2026-08-17 수정)의 대시보드·명예의 전당·전국도감 1,025·18게임 시트 전체를 옮겼어요. 원본 엑셀은 건드리지 않음.<br>' +
+    '· 스프라이트: PokeAPI/sprites (pokemon/{id}.png · shiny/{id}.png) 1,025 × 2 = 2,050장(96×96)을 세대별 WebP 아틀라스 18장으로 묶음. pkmnquiz.com도 같은 PokeAPI/pokesprite 계열 스프라이트를 쓰는 것을 확인. 1~7세대(1~905)는 96×96 도트, 8·9세대 일부(906~1025)는 PokeAPI가 제공하는 96×96 렌더.<br>' +
+    '· 비전기술: PokeAPI 버전그룹 machine 데이터(2026-12-23 조회). 같은 세대 일부 버전(에메랄드/리프그린 등)은 학습 목록이 같게 나올 수 있음. HG 박치기는 HGSS 기술가르침 기준, BDSP는 Pokétch 필드기술 8종.<br>' +
+    '· 미스어블·뱅크: 2026-12-21 교차 확인 문서(Bulbapedia·Serebii·공식 공지) + 2026-12-23 02:09 정정(은(S) 에뮬 클리어·VC 미착수 / 썬·블랙·블랙2 미착수) 반영. 브다(BD)는 원작 DP 기준 추정, 아르세우스·바이올렛·Z-A는 공개 야생 데이터가 없어 출현 장소가 비어 있음.<br>' +
+    '· 버전 로고: ' + esc(VERSIONS.attribution || '') + '<br>' +
+    '· 작품 정보: ' + esc(WIKI.source || '한국어 포켓몬 위키') + ' — 버전별 발매일·기종·지방·특징·스타팅/팁 (data/wiki_meta.js).<br>' +
+    '· 버전 분리: 2026-12-30 — 39개 버전 슬롯(리메이크·후속작·울트라·레전즈 별도 묶음) + 10세대 미출시 자리. 묶음 안 1개 버전만 클리어해도 묶음 완료 ✓. 추천 파티(정석·컨셉·약체)는 해당 묶음 도감 시트에 수록된 종만 사용.' +
+    ' · 플레이 멤버(내가 직접 고른 6마리)와 오늘 추천 멤버(기존 시드 + 추천 구성) 분리.' +
+  '</div></div>';
+  modalOpen(html);
+}
+function exportJson(){
+  const keys = Storage.snapshot();
+  const cfg = window.PK_CONFIG || {};
+  const payload = {app:'pokemon-dex', appId:cfg.appId || 'pokemon-dex', repo:cfg.repo || 'sdhokor/pokedex', name:'pokemon-dex', schemaVersion:cfg.schemaVersion || 2, version:2, exportedAt:new Date().toISOString(), keys:keys};
+  const blob = new Blob([JSON.stringify(payload, null, 1)], {type:'application/json'});
+  const url = URL.createObjectURL(blob);
+  const d = new Date(); const stamp = '' + d.getFullYear() + String(d.getMonth() + 1).padStart(2, '0') + String(d.getDate()).padStart(2, '0') + '-' + String(d.getHours()).padStart(2, '0') + String(d.getMinutes()).padStart(2, '0');
+  const a = document.createElement('a'); a.href = url; a.download = 'pokemon-dex-backup-' + stamp + '.json';
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(function(){ URL.revokeObjectURL(url); }, 5000);
+  toast('JSON 백업 내보내기 — ' + Object.keys(keys).length + '개 항목');
+}
+function handleImportFile(file){
+  if(!file) return;
+  const reader = new FileReader();
+  reader.onload = function(){
+    try{
+      const obj = JSON.parse(reader.result);
+      const src = (obj && obj.keys && typeof obj.keys === 'object') ? obj.keys : (obj && typeof obj === 'object' ? obj : null);
+      if(!src) throw new Error('bad');
+      const valid = {}; let invalid = 0;
+      Object.keys(src).forEach(function(k){
+        if(Storage.validKey(k) && typeof src[k] === 'string') valid[k] = src[k]; else invalid++;
+      });
+      pendingImport = {valid:valid, invalid:invalid};
+      renderBackup();
+    }catch(e){ toast('JSON을 읽을 수 없어요'); }
+  };
+  reader.readAsText(file);
+}
+
+/* ───────── 렌더 ───────── */
+let lastTab = null;
+function animateCount(el, target, ms){
+  if(!el || isNaN(target) || target <= 0) return;
+  if(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches){ el.textContent = String(target); return; }
+  const start = performance.now();
+  const dur = ms || 620;
+  function step(now){
+    const t = Math.min(1, (now - start) / dur);
+    const e = 1 - Math.pow(1 - t, 3);
+    el.textContent = String(Math.round(target * e));
+    if(t < 1) requestAnimationFrame(step);
+  }
+  requestAnimationFrame(step);
+}
+function renderApp(){
+  if(!VER_BY[ui.game]) ui.game = 'R';
+  if(!VER_BY[ui.hmGame] || !sheetOf(ui.hmGame)) ui.hmGame = 'HG';
+  recompute();
+  updateHeader();
+  const v = $('#view');
+  const changed = (lastTab !== ui.tab);
+  lastTab = ui.tab;
+  if(ui.tab === 'dex'){ v.innerHTML = dexHTML(); updateDexList(); }
+  else if(ui.tab === 'ver'){ v.innerHTML = verHTML(); updateVerList(); }
+  else if(ui.tab === 'hof'){ v.innerHTML = hofHTML(); }
+  else if(ui.tab === 'hm'){ v.innerHTML = hmHTML(); updateHmList(); }
+  else if(ui.tab === 'check'){ v.innerHTML = checkHTML(); }
+  else { ui.tab = 'home'; v.innerHTML = homeHTML(); }
+  if(changed){
+    v.classList.remove('view-enter');
+    void v.offsetWidth;
+    v.classList.add('view-enter');
+    if(ui.tab === 'home'){
+      const ng = nineGenProgress();
+      const big = v.querySelector('.hero .big');
+      if(big && ng.pct > 0){
+        if(!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches)){
+          const start = performance.now();
+          (function step(now){
+            const t = Math.min(1, (now - start) / 650);
+            const e = 1 - Math.pow(1 - t, 3);
+            big.textContent = fmtPct(ng.pct * e);
+            if(t < 1) requestAnimationFrame(step);
+          })(start);
+        }
+      }
+      const stats = v.querySelectorAll('.hero-stats b');
+      if(stats[2]) animateCount(stats[2], derived.dc, 620);
+      if(stats[3]) animateCount(stats[3], derived.ds, 620);
+    }
+  }
+  $$('#tabbar .tab').forEach(function(b){ b.classList.toggle('on', b.dataset.tab === ui.tab); });
+  const onChip = v.querySelector('.chips.scroll .chip.on');
+  if(onChip && onChip.parentElement && onChip.parentElement.clientWidth){ const box = onChip.parentElement; box.scrollLeft = Math.max(0, onChip.offsetLeft - (box.clientWidth - onChip.offsetWidth) / 2); }
+  tickDday();
+}
+function setTab(tab){
+  ui.tab = tab; saveUi(); renderApp(); window.scrollTo(0, 0);
+}
+function refreshModalIfOpen(){
+  if(!modalCtx) return;
+  if(modalCtx.type === 'dex') renderDexModal();
+  else if(modalCtx.type === 'row') renderRowModal();
+}
+
+/* ───────── 이벤트 ───────── */
+document.addEventListener('click', function(e){
+  const pkBtn = (e.target && e.target.closest) ? e.target.closest('#lockRoot [data-pk]') : null;
+  if(pkBtn){ PinGate.press(pkBtn.dataset.pk); return; }
+  if(e.target && e.target.closest && e.target.closest('input,select,textarea,label')) return;
+  const t = e.target.closest ? e.target.closest('[data-act]') : null;
+  if(!t) return;
+  const act = t.dataset.act;
+  switch(act){
+    case 'mback':
+      if(!e.target.closest('.modal')) closeModal();
+      return;
+    case 'mclose': closeModal(); return;
+    case 'goto': setTab(t.dataset.tab); return;
+    case 'goto-check':
+      ui.tab = 'check'; if(t.dataset.sub) ui.check.sub = t.dataset.sub; saveUi(); renderApp(); window.scrollTo(0, 0); return;
+    case 'goto-game':
+      ui.game = t.dataset.g; ui.tab = 'ver'; pendingLoad = null;
+      ui.ver = {q:'', kind:'', uncaught:false, shiny:false}; saveUi(); renderApp(); window.scrollTo(0, 0); return;
+    case 'goto-group': {
+      const gg = groupById(t.dataset.g); if(!gg) return;
+      ui.game = primaryOf(gg); ui.tab = 'ver'; pendingLoad = null;
+      ui.ver = {q:'', kind:'', uncaught:false, shiny:false}; saveUi(); renderApp(); window.scrollTo(0, 0); return;
+    }
+    case 'pick-group': {
+      const gg = groupById(t.dataset.g); if(!gg) return;
+      ui.game = primaryOf(gg); pendingLoad = null;
+      ui.ver = {q:'', kind:'', uncaught:false, shiny:false}; saveUi(); renderApp(); return;
+    }
+    case 'goto-hof-game': {
+      if(t.dataset.g && VER_BY[t.dataset.g]) ui.game = t.dataset.g;
+      if(modalCtx) closeModal();
+      ui.tab = 'hof'; pendingLoad = null; saveUi(); renderApp(); window.scrollTo(0, 0); return;
+    }
+    case 'home-ver': {
+      const g = t.dataset.g;
+      if(VER_BY[g] && ui.game !== g){ ui.game = g; pendingLoad = null; saveUi(); renderApp(); }
+      return;
+    }
+    case 'home-slot': {
+      const g = t.dataset.g || ui.game;
+      openSlotPicker(+t.dataset.i, VER_BY[g] ? g : ui.game);
+      return;
+    }
+    case 'home-rec-tab': {
+      ui.homeRec = t.dataset.k || 'classic'; pendingLoad = null;
+      saveUi(); renderApp(); return;
+    }
+    case 'goto-hm-game':
+      if(VER_BY[t.dataset.g] && sheetOf(t.dataset.g)) ui.hmGame = t.dataset.g;
+      ui.tab = 'hm'; ui.hm = {q:'', moves:[]}; saveUi(); renderApp(); window.scrollTo(0, 0); return;
+
+    /* 도감 */
+    case 'dex-gen': ui.dex.gen = t.dataset.v; saveUi(); renderApp(); return;
+    case 'dex-uncaught': ui.dex.uncaught = !ui.dex.uncaught; saveUi(); renderApp(); return;
+    case 'dex-shiny': ui.dex.shiny = !ui.dex.shiny; saveUi(); renderApp(); return;
+    case 'dex-regional': ui.dex.regional = !ui.dex.regional; saveUi(); renderApp(); return;
+    case 'reg-caught': {
+      const rk = t.dataset.key; if(!rk) return;
+      const on = !regCaught(rk); setRegCaught(rk, on);
+      t.classList.toggle('on', on); t.setAttribute('aria-pressed', on); t.innerHTML = pokeballSvg(on, 20);
+      const rcard = t.closest('.reg-card'); if(rcard) rcard.classList.toggle('caught', on);
+      const rf = REG_BY_KEY[rk];
+      if(rf) toast(DEXA[rf.id].ko + ' ' + rf.form + (on ? ' 포획!' : ' 포획 해제'));
+      return;
+    }
+    case 'pick-scope': {
+      if(modalCtx && modalCtx.type === 'pick'){
+        modalCtx.scope = t.dataset.s || 'all';
+        const chips = document.querySelectorAll('[data-act="pick-scope"]');
+        chips.forEach(function(el){ el.classList.toggle('on', el.dataset.s === modalCtx.scope); });
+        updatePickList();
+      }
+      return;
+    }
+    case 'dex-quick-caught': {
+      const id = +t.dataset.id; const before = dexCaught(id);
+      toggleDexBit(id, 1); recompute();
+      const card = t.closest('.dexcard');
+      const nowCaught = dexCaught(id);
+      if(card){
+        card.classList.toggle('caught', nowCaught);
+        card.classList.toggle('uncaught', !nowCaught);
+        card.classList.remove('just-caught'); void card.offsetWidth;
+        if(nowCaught) card.classList.add('just-caught');
+        const marks = card.querySelector('.marks');
+        if(marks) marks.innerHTML = '<span class="mk ball' + (nowCaught ? ' on' : ' off') + '">' + pokeballSvg(nowCaught, 16) + '</span>' + (dexShiny(id) ? '<span class="mk s">✦</span>' : '');
+      }
+      t.setAttribute('aria-label', '#' + id + ' ' + DEXA[id].ko + (nowCaught ? ' 포획 해제' : ' 바로 포획'));
+      updateHeader();
+      const cnt = $('#dexCount'); if(cnt) cnt.innerHTML = '<b>' + filterDex().length + '</b>마리 표시 · 포획 ' + derived.dc + '/1025 · ✦ 이로치 ' + derived.ds;
+      toast('#' + String(id).padStart(4,'0') + ' ' + DEXA[id].ko + (nowCaught ? ' 포획!' : ' 포획 해제'));
+      return;
+    }
+    case 'dex-open': openDexModal(+t.dataset.id); return;
+    case 'dex-nav': {
+      const nid = +t.dataset.id;
+      if(nid >= 1 && nid <= 1025){ modalCtx.id = nid; renderDexModal(); }
+      return;
+    }
+    case 'row-nav': {
+      const code = t.dataset.g; const ni = +t.dataset.i; const rowSheet = sheetOf(code) || code;
+      if(ROWS[rowSheet] && ni >= 0 && ni < ROWS[rowSheet].length){ modalCtx.i = ni; renderRowModal(); }
+      return;
+    }
+    case 'modal-shiny': if(modalCtx){ modalCtx.shiny = !modalCtx.shiny; refreshModalIfOpen(); } return;
+    case 'dex-caught': {
+      const id = +t.dataset.id;
+      toggleDexBit(id, 1); recompute();
+      const card = document.querySelector('.dexcard[data-id="' + id + '"]');
+      const nowC = dexCaught(id);
+      if(card){
+        card.classList.toggle('caught', nowC);
+        const marks = card.querySelector('.marks');
+        if(marks) marks.innerHTML = (nowC ? '<span class="mk c">✓</span>' : '') + (dexShiny(id) ? '<span class="mk s">✦</span>' : '');
+      }
+      updateHeader(); refreshModalIfOpen(); return;
+    }
+    case 'dex-shiny-t': {
+      const id = +t.dataset.id; const before = dexShiny(id);
+      if(before && !(dexManual[id] & 2) && derived.anyShiny[id]){ toast('게임 이로치 체크에서 포획됨'); return; }
+      toggleDexBit(id, 2); recompute(); renderApp(); refreshModalIfOpen(); return;
+    }
+    case 'go-ver-row': {
+      const code = t.dataset.g; const id = +t.dataset.id; const d = DEXA[id];
+      ui.game = code; ui.tab = 'ver'; ui.ver = {q:d.ko, kind:'', uncaught:false, shiny:false}; saveUi(); closeModal(); renderApp(); window.scrollTo(0, 0); return;
+    }
+
+    /* 버전 */
+    case 'pick-game':
+      if(ui.game !== t.dataset.g){ ui.game = t.dataset.g; pendingLoad = null; ui.ver = {q:'', kind:'', uncaught:false, shiny:false}; saveUi(); renderApp(); if(ui.tab === 'ver') window.scrollTo(0, 0); }
+      return;
+    case 'rec-tab': ui.rec = t.dataset.k; pendingLoad = null; saveUi(); renderApp(); return;
+    case 'rec-add': {
+      const g = (t.dataset.g && VER_BY[t.dataset.g]) ? t.dataset.g : ui.game;
+      if(addToParty(g, +t.dataset.id)){ renderApp(); }
+      return;
+    }
+    case 'rec-load': {
+      const g = (t.dataset.g && VER_BY[t.dataset.g]) ? t.dataset.g : ui.game;
+      const k = t.dataset.k || ui.rec || 'classic';
+      if(!recGet(g, k)) return;
+      if(playParty(g).some(function(p){ return p.id; })){ pendingLoad = {g:g, k:k}; renderApp(); }
+      else { applyRecParty(g, k); renderApp(); }
+      return;
+    }
+    case 'rec-load-confirm': if(pendingLoad){ applyRecParty(pendingLoad.g, pendingLoad.k); renderApp(); } return;
+    case 'rec-load-cancel': pendingLoad = null; renderApp(); return;
+    case 'ver-uncaught': ui.ver.uncaught = !ui.ver.uncaught; saveUi(); renderApp(); return;
+    case 'ver-shiny': ui.ver.shiny = !ui.ver.shiny; saveUi(); renderApp(); return;
+    case 'row-open': openRowModal(t.dataset.g, +t.dataset.i); return;
+    case 'g-caught': {
+      const code = sheetOf(t.dataset.g) || t.dataset.g, i = +t.dataset.i; const on = !(gameState[code][i] & 1);
+      setGameBit(code, i, 1, on); recompute();
+      const rowEl = t.closest('.vrow');
+      if(rowEl){
+        rowEl.classList.toggle('caught', on);
+        rowEl.classList.toggle('uncaught', !on);
+        const btn = rowEl.querySelector('.tgl.ball-tgl');
+        if(btn){ btn.classList.toggle('on', on); btn.setAttribute('aria-pressed', on); btn.innerHTML = pokeballSvg(on, 22); }
+      }
+      const m = META_BY[code], dg = derived.gc[code];
+      const cnt = $('#verCount'); if(cnt && m && dg) cnt.innerHTML = '<b>' + filterVer().length + '</b>종 표시 · 포획 ' + dg.c + '/' + m.n + ' (' + pctStr(dg.c, m.n) + ') · ✦ 이로치 ' + dg.s;
+      updateHeader();
+      return;
+    }
+    case 'g-shiny': {
+      const code = sheetOf(t.dataset.g) || t.dataset.g, i = +t.dataset.i; const on = !(gameState[code][i] & 2);
+      setGameBit(code, i, 2, on); recompute();
+      const rowEl = t.closest('.vrow');
+      if(rowEl){
+        const btn = rowEl.querySelector('.tgl.shiny');
+        if(btn){ btn.classList.toggle('on', on); btn.setAttribute('aria-pressed', on); }
+      }
+      const m = META_BY[code], dg = derived.gc[code];
+      const cnt = $('#verCount'); if(cnt && m && dg) cnt.innerHTML = '<b>' + filterVer().length + '</b>종 표시 · 포획 ' + dg.c + '/' + m.n + ' (' + pctStr(dg.c, m.n) + ') · ✦ 이로치 ' + dg.s;
+      updateHeader();
+      return;
+    }
+    case 'g-evolve': {
+      const code = sheetOf(t.dataset.g) || t.dataset.g, i = +t.dataset.i, nextNat = +t.dataset.next;
+      const targetRow = ROW_BY_NAT[code] && ROW_BY_NAT[code].get(nextNat);
+      if(!targetRow) return;
+      setGameBit(code, targetRow.i, 1, true); recompute();
+      const tgtEl = document.querySelector('.vrow[data-row-i="' + targetRow.i + '"]');
+      if(tgtEl){
+        tgtEl.classList.add('caught', 'just-caught');
+        tgtEl.classList.remove('uncaught');
+        const btn = tgtEl.querySelector('.tgl.ball-tgl');
+        if(btn){ btn.classList.add('on'); btn.setAttribute('aria-pressed', 'true'); btn.innerHTML = pokeballSvg(true, 22); }
+      }
+      const m = META_BY[code], dg = derived.gc[code];
+      const cnt = $('#verCount'); if(cnt && m && dg) cnt.innerHTML = '<b>' + filterVer().length + '</b>종 표시 · 포획 ' + dg.c + '/' + m.n + ' (' + pctStr(dg.c, m.n) + ') · ✦ 이로치 ' + dg.s;
+      updateHeader();
+      const curNat = ROWS[code][i].nat;
+      toast(DEXA[curNat].ko + ' → ' + DEXA[nextNat].ko + ' 진화 포획!');
+      return;
+    }
+    case 'row-caught': {
+      const code = sheetOf(t.dataset.g) || t.dataset.g, i = +t.dataset.i; const on = !(gameState[code][i] & 1);
+      setGameBit(code, i, 1, on); recompute();
+      const rowEl = document.querySelector('.vrow[data-row-i="' + i + '"]');
+      if(rowEl){
+        rowEl.classList.toggle('caught', on);
+        const btn = rowEl.querySelector('.tgl:not(.shiny):not(.evo-btn)');
+        if(btn){ btn.classList.toggle('on', on); btn.setAttribute('aria-pressed', on); }
+      }
+      updateHeader(); refreshModalIfOpen(); return;
+    }
+    case 'row-shiny': {
+      const code = sheetOf(t.dataset.g) || t.dataset.g, i = +t.dataset.i; const on = !(gameState[code][i] & 2);
+      setGameBit(code, i, 2, on); renderApp(); refreshModalIfOpen(); return;
+    }
+    case 'add-party': {
+      if(addToParty(t.dataset.g, +t.dataset.id)){ renderApp(); refreshModalIfOpen(); }
+      return;
+    }
+    case 'open-dex': closeModal(); openDexModal(+t.dataset.id); return;
+
+    /* 명예의 전당 */
+    case 'slot-pick': openSlotPicker(+t.dataset.i, ui.game); return;
+    case 'slot-shiny': {
+      const i = +t.dataset.i; const cur = playParty(ui.game)[i];
+      if(cur && cur.id){ const st = ensurePlay(ui.game); const p = st.party[i]; p.shiny = !p.shiny; saveHof(ui.game); renderApp(); toast(DEXA[p.id].ko + (p.shiny ? ' · 이로치 ✦' : ' · 일반')); }
+      return;
+    }
+    case 'slot-clear': {
+      const i = +t.dataset.i; const cur = playParty(ui.game)[i];
+      if(cur && cur.id){ const st = ensurePlay(ui.game); st.party[i] = {id:null, nick:'', shiny:false}; saveHof(ui.game); renderApp(); }
+      return;
+    }
+    case 'slot-clear-modal': {
+      const i = +t.dataset.i; const cur = playParty(ui.game)[i];
+      if(cur && cur.id){ const st = ensurePlay(ui.game); st.party[i] = {id:null, nick:'', shiny:false}; saveHof(ui.game); }
+      closeModal(); renderApp(); return;
+    }
+    case 'pick-species': {
+      const id = +t.dataset.id;
+      const code = (modalCtx && modalCtx.code && VER_BY[modalCtx.code]) ? modalCtx.code : ui.game;
+      const slot = modalCtx ? modalCtx.i : pickSlot;
+      if(playParty(code).some(function(p, k){ return k !== slot && p.id === id; })){ toast(DEXA[id].ko + '은(는) 이미 플레이 멤버에 있어요'); return; }
+      const st = ensurePlay(code);
+      st.party[slot] = {id:id, nick:(st.party[slot] && st.party[slot].nick) || '', shiny:!!(st.party[slot] && st.party[slot].shiny)};
+      saveHof(code); closeModal(); renderApp();
+      toast(DEXA[id].ko + ' → ' + versionName(code) + ' 플레이 멤버 ' + (slot + 1) + '번'); return;
+    }
+    case 'hof-clear': hofState[ui.game].clear = !hofState[ui.game].clear; saveHof(ui.game); renderApp(); return;
+    case 'hof-reset': {
+      lsDel('pk.hof.' + ui.game);
+      hofState[ui.game] = loadHof(ui.game);   /* 초기 시드 복원 + userParty=false → 오늘 추천 멤버로만 노출 */
+      pendingLoad = null;
+      renderApp(); toast('초기 추천값으로 되돌렸어요'); return;
+    }
+
+    /* 비전 */
+    case 'hm-game': ui.hmGame = t.dataset.g; ui.hm = {q:'', moves:[]}; saveUi(); renderApp(); window.scrollTo(0, 0); return;
+    case 'hm-ver': ui.hmGame = t.dataset.g; ui.hm.q = ''; saveUi(); renderApp(); return;
+    case 'hm-move': {
+      const mv = t.dataset.mv; const k = ui.hm.moves.indexOf(mv);
+      if(k >= 0) ui.hm.moves.splice(k, 1); else ui.hm.moves.push(mv);
+      saveUi(); renderApp(); return;
+    }
+    case 'hm-add': if(addToParty(t.dataset.g, +t.dataset.id)){ renderApp(); } return;
+
+    /* 체크 */
+    case 'chk-sub': ui.check.sub = t.dataset.v; saveUi(); renderApp(); return;
+    case 'chk-mg': ui.check.mg = t.dataset.v; saveUi(); renderApp(); return;
+    case 'ev-filter': ui.check.evf = t.dataset.v; saveUi(); renderApp(); return;
+    case 'ev-toggle': {
+      const id = t.dataset.id;
+      if(evState.has(id)){ evState.delete(id); lsDel('pk.ev.' + id); }
+      else { evState.add(id); lsSet('pk.ev.' + id, '1'); toast('HOME 대피 체크 ✓'); }
+      renderApp();
+      return;
+    }
+    case 'chk-toggle': {
+      const kind = t.dataset.k, id = t.dataset.id;
+      const set = kind === 'bk' ? bkState : msState; const pk = kind === 'bk' ? 'pk.bk.' : 'pk.ms.';
+      if(set.has(id)){ set.delete(id); lsDel(pk + id); } else { set.add(id); lsSet(pk + id, '1'); }
+      renderApp();
+      if(kind === 'bk' && set.has(id) && id === 'bk_01') toast('1순위 체크 ✓');
+      return;
+    }
+    case 'pin-lock-now': closeModal(); PinGate.lockNow(); return;
+    case 'pin-change': closeModal(); PinGate.startChange(); return;
+    case 'pin-remove': closeModal(); PinGate.startRemove(); return;
+    case 'pin-setup': closeModal(); PinGate.startSetup(); return;
+    case 'export-json': exportJson(); return;
+    case 'import-cancel': pendingImport = null; renderBackup(); return;
+    case 'import-apply': {
+      if(!pendingImport) return;
+      const n = importSnapshot(pendingImport.valid, {source:'import'});
+      pendingImport = null;
+      closeModal(); renderApp();
+      toast(n + '개 항목을 불러왔어요'); return;
+    }
+    default: return;
+  }
+});
+
+document.addEventListener('change', function(e){
+  const t = e.target;
+  if(t.dataset && t.dataset.sel === 'dex-type'){ ui.dex.type = t.value; saveUi(); renderApp(); }
+  else if(t.dataset && t.dataset.sel === 'ver-kind'){ ui.ver.kind = t.value; saveUi(); updateVerList(); }
+  else if(t.id === 'impFile'){ handleImportFile(t.files && t.files[0]); t.value = ''; }
+});
+
+document.addEventListener('input', function(e){
+  const t = e.target;
+  if(t.id === 'dexQ'){ ui.dex.q = t.value; saveUi(); updateDexList(); }
+  else if(t.id === 'verQ'){ ui.ver.q = t.value; saveUi(); updateVerList(); }
+  else if(t.id === 'hmQ'){ ui.hm.q = t.value; saveUi(); updateHmList(); }
+  else if(t.id === 'pickQ'){ if(modalCtx) modalCtx.q = t.value; updatePickList(); }
+  else if(t.dataset && t.dataset.nick != null){ const i = +t.dataset.nick; const p = playParty(ui.game)[i]; if(p && p.id){ const st = ensurePlay(ui.game); st.party[i].nick = t.value; saveHof(ui.game); } }
+  else if(t.id === 'hofTid'){ const v = t.value.replace(/[^\d]/g, ''); if(v !== t.value) t.value = v; hofState[ui.game].tid = v; saveHof(ui.game); }
+  else if(t.id === 'hofDate'){ hofState[ui.game].date = t.value; saveHof(ui.game); }
+  else if(t.id === 'hofMemo'){ hofState[ui.game].memo = t.value; saveHof(ui.game); }
+});
+
+document.addEventListener('keydown', function(e){
+  if(PinGate.isOpen()){
+    if(/^[0-9]$/.test(e.key)){ e.preventDefault(); PinGate.press(e.key); return; }
+    if(e.key === 'Backspace'){ e.preventDefault(); PinGate.press('del'); return; }
+    if(e.key === 'Enter'){ e.preventDefault(); PinGate.press('ok'); return; }
+    return;
+  }
+  if(e.key === 'Escape'){ closeModal(); return; }
+  if((e.key === 'Enter' || e.key === ' ') && e.target && e.target.classList && e.target.classList.contains('chkitem')){
+    e.preventDefault(); e.target.click();
+  }
+});
+
+/* ───────── PIN 잠금 (v9) ─────────
+   · 첫 접속: PIN 설정(4~6자리, 2회 확인) → 랜덤 salt + SHA-256 해시만 localStorage에 저장(평문 저장 없음)
+   · 이미 PIN이 있으면 앱 진입 시 키패드 잠금 화면 → 정답이면 sessionStorage pk.pin.unlocked 로 해제(탭 닫으면 다시 잠금)
+   · pk.pin.* 키는 백업(Storage.snapshot)·가져오기(Storage.validKey)·동기화 어댑터에서 제외된다 */
+const PinGate = (function(){
+  const K = { hash:'pk.pin.hash', salt:'pk.pin.salt', len:'pk.pin.len', off:'pk.pin.off', sess:'pk.pin.unlocked' };
+  const MAX_TRY = 5, COOLDOWN_MS = 30000;
+  let st = null;            // { mode, step, buf, first, msg, err, busy, shake }
+  let fails = 0, until = 0, timer = null, reopenAfter = false;
+
+  function rawGet(k){ try{ return localStorage.getItem(k); }catch(e){ return null; } }
+  function rawSet(k, v){ try{ localStorage.setItem(k, v); return true; }catch(e){ return false; } }
+  function rawDel(k){ try{ localStorage.removeItem(k); }catch(e){} }
+  function configured(){ return !!(rawGet(K.hash) && rawGet(K.salt)); }
+  function savedLen(){ const n = parseInt(rawGet(K.len) || '0', 10); return (n >= 4 && n <= 6) ? n : 4; }
+  function sessionOpen(){ try{ return sessionStorage.getItem(K.sess) === '1'; }catch(e){ return false; } }
+  function setSession(on){ try{ if(on) sessionStorage.setItem(K.sess, '1'); else sessionStorage.removeItem(K.sess); }catch(e){} }
+  function isOpen(){ return !!st; }
+  function isVerify(m){ return m === 'lock' || m === 'change-verify' || m === 'remove-verify'; }
+
+  function randHex(n){
+    const b = new Uint8Array(n);
+    if(window.crypto && crypto.getRandomValues) crypto.getRandomValues(b);
+    else for(let i = 0; i < n; i++) b[i] = Math.floor(Math.random() * 256);
+    return Array.prototype.map.call(b, function(x){ return ('0' + x.toString(16)).slice(-2); }).join('');
+  }
+  function toHex(buf){ let s = ''; for(let i = 0; i < buf.length; i++) s += ('0' + buf[i].toString(16)).slice(-2); return s; }
+  function hashPin(salt, pin){
+    const data = String(salt) + ':' + String(pin);
+    try{
+      if(window.crypto && crypto.subtle && crypto.subtle.digest && window.TextEncoder){
+        return crypto.subtle.digest('SHA-256', new TextEncoder().encode(data))
+          .then(function(d){ return toHex(new Uint8Array(d)); })
+          .catch(function(){ return sha256Hex(data); });
+      }
+    }catch(e){}
+    return Promise.resolve(sha256Hex(data));
+  }
+  /* HTTP(비보안 컨텍스트) 등 crypto.subtle 이 없을 때 쓰는 순수 JS SHA-256 */
+  function sha256Hex(message){
+    const K256 = [
+      0x428a2f98,0x71374491,0xb5c0fbcf,0xe9b5dba5,0x3956c25b,0x59f111f1,0x923f82a4,0xab1c5ed5,
+      0xd807aa98,0x12835b01,0x243185be,0x550c7dc3,0x72be5d74,0x80deb1fe,0x9bdc06a7,0xc19bf174,
+      0xe49b69c1,0xefbe4786,0x0fc19dc6,0x240ca1cc,0x2de92c6f,0x4a7484aa,0x5cb0a9dc,0x76f988da,
+      0x983e5152,0xa831c66d,0xb00327c8,0xbf597fc7,0xc6e00bf3,0xd5a79147,0x06ca6351,0x14292967,
+      0x27b70a85,0x2e1b2138,0x4d2c6dfc,0x53380d13,0x650a7354,0x766a0abb,0x81c2c92e,0x92722c85,
+      0xa2bfe8a1,0xa81a664b,0xc24b8b70,0xc76c51a3,0xd192e819,0xd6990624,0xf40e3585,0x106aa070,
+      0x19a4c116,0x1e376c08,0x2748774c,0x34b0bcb5,0x391c0cb3,0x4ed8aa4a,0x5b9cca4f,0x682e6ff3,
+      0x748f82ee,0x78a5636f,0x84c87814,0x8cc70208,0x90befffa,0xa4506ceb,0xbef9a3f7,0xc67178f2];
+    const H = [0x6a09e667,0xbb67ae85,0x3c6ef372,0xa54ff53a,0x510e527f,0x9b05688c,0x1f83d9ab,0x5be0cd19];
+    const bytes = [];
+    const utf8 = unescape(encodeURIComponent(String(message)));
+    for(let i = 0; i < utf8.length; i++) bytes.push(utf8.charCodeAt(i));
+    const bitLen = bytes.length * 8;
+    bytes.push(0x80);
+    while(bytes.length % 64 !== 56) bytes.push(0);
+    const hi = Math.floor(bitLen / 4294967296), lo = bitLen >>> 0;
+    bytes.push((hi >>> 24) & 255, (hi >>> 16) & 255, (hi >>> 8) & 255, hi & 255, (lo >>> 24) & 255, (lo >>> 16) & 255, (lo >>> 8) & 255, lo & 255);
+    const w = new Uint32Array(64);
+    function rotr(x, n){ return (x >>> n) | (x << (32 - n)); }
+    for(let off = 0; off < bytes.length; off += 64){
+      for(let i = 0; i < 16; i++) w[i] = ((bytes[off + i*4] << 24) | (bytes[off + i*4 + 1] << 16) | (bytes[off + i*4 + 2] << 8) | bytes[off + i*4 + 3]) >>> 0;
+      for(let i = 16; i < 64; i++){
+        const s0 = rotr(w[i-15], 7) ^ rotr(w[i-15], 18) ^ (w[i-15] >>> 3);
+        const s1 = rotr(w[i-2], 17) ^ rotr(w[i-2], 19) ^ (w[i-2] >>> 10);
+        w[i] = (w[i-16] + s0 + w[i-7] + s1) >>> 0;
+      }
+      let a = H[0], b = H[1], c = H[2], d = H[3], e = H[4], f = H[5], g = H[6], h = H[7];
+      for(let i = 0; i < 64; i++){
+        const S1 = rotr(e, 6) ^ rotr(e, 11) ^ rotr(e, 25);
+        const ch = (e & f) ^ (~e & g);
+        const t1 = (h + S1 + ch + K256[i] + w[i]) >>> 0;
+        const S0 = rotr(a, 2) ^ rotr(a, 13) ^ rotr(a, 22);
+        const maj = (a & b) ^ (a & c) ^ (b & c);
+        const t2 = (S0 + maj) >>> 0;
+        h = g; g = f; f = e; e = (d + t1) >>> 0; d = c; c = b; b = a; a = (t1 + t2) >>> 0;
+      }
+      H[0] = (H[0] + a) >>> 0; H[1] = (H[1] + b) >>> 0; H[2] = (H[2] + c) >>> 0; H[3] = (H[3] + d) >>> 0;
+      H[4] = (H[4] + e) >>> 0; H[5] = (H[5] + f) >>> 0; H[6] = (H[6] + g) >>> 0; H[7] = (H[7] + h) >>> 0;
+    }
+    return H.map(function(x){ return ('00000000' + x.toString(16)).slice(-8); }).join('');
+  }
+
+  function stopTimer(){ if(timer){ clearInterval(timer); timer = null; } }
+  function startTimer(){
+    stopTimer();
+    timer = setInterval(function(){
+      if(Date.now() >= until){ stopTimer(); fails = 0; until = 0; if(st) render(); return; }
+      const el = $('#lockCool'); if(el) el.textContent = String(Math.ceil((until - Date.now()) / 1000));
+    }, 250);
+  }
+
+  function dotsHTML(){
+    let s = '';
+    for(let i = 0; i < 6; i++) s += '<span class="lock-dot' + (i < (st ? st.buf.length : 0) ? ' on' : '') + '"></span>';
+    return s;
+  }
+  function titleSub(){
+    switch(st.mode){
+      case 'setup': return st.step === 1
+        ? ['나만의 PIN 설정', '4~6자리 숫자 PIN을 정해 주세요. 이 브라우저에만 저장되고 평문으로 남지 않아요.']
+        : ['PIN 한 번 더 입력', '확인을 위해 같은 PIN을 다시 입력해 주세요.'];
+      case 'lock': return ['PIN 잠금', '포켓몬 도감을 열려면 PIN을 입력해 주세요.'];
+      case 'change-verify': return ['현재 PIN 확인', '지금 쓰는 PIN을 입력해 주세요.'];
+      case 'change-new': return st.step === 1
+        ? ['새 PIN 입력', '새로 쓸 4~6자리 숫자를 입력해 주세요.']
+        : ['새 PIN 한 번 더 입력', '확인을 위해 새 PIN을 다시 입력해 주세요.'];
+      case 'remove-verify': return ['PIN 잠금 해제', '지금 쓰는 PIN을 입력하면 이 브라우저에서 잠금이 풀려요.'];
+    }
+    return ['PIN', ''];
+  }
+  function okLabel(){
+    if(st.mode === 'setup') return st.step === 1 ? '다음' : 'PIN 설정';
+    if(st.mode === 'change-new') return st.step === 1 ? '다음' : 'PIN 바꾸기';
+    if(st.mode === 'lock') return '열기';
+    if(st.mode === 'remove-verify') return '잠금 해제';
+    return '확인';
+  }
+  function canOk(){
+    if(Date.now() < until) return false;
+    if(isVerify(st.mode)) return st.buf.length === savedLen();
+    return st.step === 1 ? st.buf.length >= 4 : st.buf.length === st.first.length;
+  }
+  function render(){
+    if(!st) return;
+    const root = $('#lockRoot'); if(!root) return;
+    const cooling = Date.now() < until;
+    const ts = titleSub();
+    const title = ts[0], sub = ts[1];
+    let msgHtml = '';
+    if(cooling) msgHtml = '5회 연속 틀렸어요. <span id="lockCool">' + Math.ceil((until - Date.now()) / 1000) + '</span>초 뒤에 다시 시도해 주세요.';
+    else if(st.msg) msgHtml = esc(st.msg);
+    const dis = cooling ? ' disabled' : '';
+    function key(n){ return '<button type="button" class="lock-key" data-pk="' + n + '" aria-label="' + n + '"' + dis + '>' + n + '</button>'; }
+    let pad = '';
+    for(let n = 1; n <= 9; n++) pad += key(n);
+    pad += '<span class="lock-key ghost" aria-hidden="true"></span>' + key(0) +
+      '<button type="button" class="lock-key ghost" data-pk="del" aria-label="지우기"' + dis + '>⌫</button>';
+    root.innerHTML = '<div class="lock-screen" role="dialog" aria-modal="true" aria-label="' + esc(title) + '">' +
+      '<div class="lock-card' + (st.shake ? ' shake' : '') + '">' +
+        '<div class="lock-brand">' +
+          '<svg class="lock-ball" viewBox="0 0 42 42" aria-hidden="true">' +
+            '<circle cx="21" cy="21" r="18" fill="none" stroke="rgba(255,255,255,.22)" stroke-width="1.5"/>' +
+            '<circle cx="21" cy="21" r="13.5" fill="none" stroke="#D9B27C" stroke-width="3" stroke-linecap="round" stroke-dasharray="56 84.8" transform="rotate(-90 21 21)"/>' +
+            '<circle cx="21" cy="21" r="5" fill="#0A0A0C" stroke="rgba(217,178,124,.55)" stroke-width="1.2"/>' +
+            '<circle cx="21" cy="21" r="2" fill="#C2562D"/>' +
+          '</svg>' +
+          '<div class="lock-kicker">POKÉDEX</div>' +
+          '<div class="lock-title">' + esc(title) + '</div>' +
+          '<div class="lock-sub">' + esc(sub) + '</div>' +
+        '</div>' +
+        '<div class="lock-dots' + (st.shake ? ' shake' : '') + '" aria-label="입력 ' + st.buf.length + '자리">' + dotsHTML() + '</div>' +
+        '<div class="lock-msg' + ((cooling || st.err) ? ' err' : '') + '" role="alert">' + msgHtml + '</div>' +
+        '<div class="lock-pad">' + pad + '</div>' +
+        '<button type="button" class="lock-ok" data-pk="ok"' + (canOk() ? '' : ' disabled') + '>' + esc(okLabel()) + '</button>' +
+        (st.mode === 'lock' ? '<div class="lock-note">PIN은 이 브라우저에 랜덤 salt + SHA-256 해시로만 저장돼요. PIN을 잊었다면 브라우저의 이 사이트 데이터를 지워야 해요.</div>' : '') +
+        (st.mode === 'change-verify' || st.mode === 'remove-verify' ? '<button type="button" class="lock-link" data-pk="cancel">취소</button>' : '') +
+      '</div>' +
+    '</div>';
+    root.classList.add('open');
+    document.body.classList.add('modal-open');
+    if(st.shake){
+      st.shake = false;
+      setTimeout(function(){
+        $$('#lockRoot .shake').forEach(function(el){ el.classList.remove('shake'); });
+      }, 480);
+    }
+  }
+
+  function stopTimerAndClose(){
+    stopTimer();
+    st = null;
+    const root = $('#lockRoot');
+    if(root){ root.classList.remove('open'); root.innerHTML = ''; }
+    document.body.classList.remove('modal-open');
+  }
+  function open(state){
+    st = state;
+    render();
+  }
+
+  function submit(){
+    if(!st || st.busy) return;
+    if(Date.now() < until) return;
+    if(st.mode === 'setup' || st.mode === 'change-new'){
+      if(st.step === 1){
+        if(st.buf.length < 4) return;
+        st.first = st.buf; st.buf = ''; st.step = 2; st.msg = ''; st.err = false; render(); return;
+      }
+      if(st.buf.length !== st.first.length) return;
+      if(st.buf !== st.first){
+        st.step = 1; st.first = ''; st.buf = ''; st.msg = 'PIN이 서로 달라요. 처음부터 다시 입력해 주세요.'; st.err = true; st.shake = true; render(); return;
+      }
+      saveNewPin(st.buf, st.mode);
+      return;
+    }
+    if(st.buf.length !== savedLen()) return;
+    const pin = st.buf;
+    st.busy = true;
+    hashPin(rawGet(K.salt) || '', pin).then(function(h){
+      if(!st) return;
+      st.busy = false;
+      if(h === rawGet(K.hash)){
+        fails = 0;
+        if(st.mode === 'lock'){ setSession(true); stopTimerAndClose(); }
+        else if(st.mode === 'change-verify'){ st.mode = 'change-new'; st.step = 1; st.buf = ''; st.first = ''; st.msg = ''; st.err = false; render(); }
+        else if(st.mode === 'remove-verify'){ removePin(); }
+      } else {
+        fails++;
+        st.buf = '';
+        if(fails >= MAX_TRY){
+          until = Date.now() + COOLDOWN_MS;
+          st.msg = ''; st.err = true; st.shake = true; startTimer();
+        } else {
+          st.msg = 'PIN이 맞지 않아요. 남은 시도 ' + (MAX_TRY - fails) + '회'; st.err = true; st.shake = true;
+        }
+        render();
+      }
+    });
+  }
+
+  function saveNewPin(pin, mode){
+    const salt = randHex(16);
+    hashPin(salt, pin).then(function(h){
+      rawSet(K.salt, salt); rawSet(K.hash, h); rawSet(K.len, String(pin.length)); rawDel(K.off);
+      setSession(true);
+      stopTimerAndClose();
+      if(mode === 'setup' && !reopenAfter){
+        toast('PIN 잠금을 설정했어요 — 다음부터 열 때 PIN을 물어요');
+      } else {
+        reopenAfter = false;
+        openBackup();
+        toast(mode === 'setup' ? 'PIN 잠금을 설정했어요' : 'PIN을 바꿨어요');
+      }
+    });
+  }
+  function removePin(){
+    rawDel(K.hash); rawDel(K.salt); rawDel(K.len);
+    rawSet(K.off, '1');
+    setSession(false);
+    fails = 0; until = 0; stopTimerAndClose();
+    if(reopenAfter){ reopenAfter = false; openBackup(); }
+    toast('PIN 잠금을 해제했어요');
+  }
+
+  function press(k){
+    if(!st) return;
+    if(k === 'cancel'){
+      if(st.mode === 'change-verify' || st.mode === 'remove-verify'){
+        stopTimerAndClose();
+        if(reopenAfter){ reopenAfter = false; openBackup(); }
+      }
+      return;
+    }
+    if(Date.now() < until) return;
+    if(k === 'del'){ st.buf = st.buf.slice(0, -1); st.msg = ''; st.err = false; render(); return; }
+    if(k === 'ok'){ submit(); return; }
+    if(/^[0-9]$/.test(k)){
+      const max = isVerify(st.mode) ? savedLen() : 6;
+      if(st.buf.length >= max) return;
+      st.buf += k; st.msg = ''; st.err = false;
+      render();
+      if(isVerify(st.mode) && st.buf.length === savedLen()){
+        const snap = st.buf;
+        setTimeout(function(){ if(st && st.buf === snap) submit(); }, 110);
+      }
+    }
+  }
+
+  function boot(){
+    if(configured()){
+      if(!sessionOpen()) open({ mode:'lock', step:1, buf:'', first:'', msg:'', err:false });
+    } else if(rawGet(K.off) !== '1'){
+      open({ mode:'setup', step:1, buf:'', first:'', msg:'', err:false });
+    }
+  }
+  function lockNow(){
+    setSession(false);
+    if(configured()) open({ mode:'lock', step:1, buf:'', first:'', msg:'', err:false });
+    else { reopenAfter = false; startSetup(false); }
+  }
+  function startSetup(fromSettings){
+    reopenAfter = !!fromSettings;
+    fails = 0; until = 0; stopTimer();
+    open({ mode:'setup', step:1, buf:'', first:'', msg:'', err:false });
+  }
+  function startChange(){
+    reopenAfter = true;
+    fails = 0; until = 0; stopTimer();
+    open({ mode:'change-verify', step:1, buf:'', first:'', msg:'', err:false });
+  }
+  function startRemove(){
+    reopenAfter = true;
+    fails = 0; until = 0; stopTimer();
+    open({ mode:'remove-verify', step:1, buf:'', first:'', msg:'', err:false });
+  }
+  function api(){
+    return { boot:boot, isOpen:isOpen, lockNow:lockNow, startSetup:function(){ startSetup(true); }, startChange:startChange, startRemove:startRemove,
+             configured:configured, savedLen:savedLen, press:press, sha256Hex:sha256Hex, keys:K };
+  }
+  return { boot:boot, isOpen:isOpen, lockNow:lockNow, startSetup:startSetup, startChange:startChange, startRemove:startRemove, press:press, configured:configured, savedLen:savedLen, api:api };
+})();
+function pinSettingsHTML(){
+  const on = PinGate.configured();
+  return '<div class="pin-state"><span class="pin-pill' + (on ? ' on' : '') + '">' + (on ? '잠금 켜짐 · ' + PinGate.savedLen() + '자리' : '잠금 꺼짐') + '</span>' +
+      '<span class="small muted">' + (on ? '앱을 열 때 PIN을 물어요' : 'PIN을 설정하면 앱을 열 때 물어요') + '</span></div>' +
+    '<div class="pin-actions">' +
+      (on ? '<button type="button" class="btn sm primary" data-act="pin-lock-now">지금 잠그기</button>' +
+            '<button type="button" class="btn sm" data-act="pin-change">PIN 변경</button>' +
+            '<button type="button" class="btn sm" data-act="pin-remove">PIN 잠금 해제</button>'
+          : '<button type="button" class="btn sm primary" data-act="pin-setup">PIN 설정</button>') +
+    '</div>' +
+    '<div class="small muted" style="margin-top:8px;line-height:1.55">자동 잠금 — 현재 브라우저 탭을 닫았다 다시 열면 PIN을 다시 입력해요.<br>PIN은 이 브라우저에 랜덤 salt + SHA-256 해시로만 저장되고, JSON 백업·동기화에는 포함되지 않아요.</div>';
+}
+
+/* ───────── 동기화 어댑터 연결 (sync.js) · 외부 공개 API ───────── */
+function syncStatusText(){
+  if(!window.PK_SYNC) return '어댑터 없음 (기기 로컬 저장만)';
+  const st = window.PK_SYNC.status();
+  if(!st.connected) return '연결 안 됨 — 지금은 이 기기 localStorage에만 저장 (어댑터를 끼우면 기기 변경·캐시 삭제에도 서버에서 복원)';
+  return '연결됨 · ' + st.name + (st.busy ? ' · 저장 중…' : (st.pending ? ' · 대기 ' + st.pending + '건' : '')) + (st.lastPushAt ? ' · 마지막 저장 ' + st.lastPushAt : '') + (st.lastError ? ' · 오류: ' + st.lastError : '');
+}
+function syncRefresh(){
+  window.PK_SYNC.onRemote = function(map){
+    const n = importSnapshot(map);
+    renderApp();
+    if(n) toast('클라우드에서 ' + n + '개 항목을 불러왔어요');
+    return n;
+  };
+  window.PK_SYNC_AUTOSTART();
+}
+window.PK_APP = {
+  version: '2.2.0',
+  repo: (window.PK_CONFIG && window.PK_CONFIG.repo) || 'sdhokor/pokedex',
+  pagesUrl: (window.PK_CONFIG && window.PK_CONFIG.pagesUrl) || 'https://sdhokor.github.io/pokedex/',
+  storageKeys: STORAGE_KEYS,
+  storage: Storage,
+  sync: window.PK_SYNC || null,
+  syncRefresh: syncRefresh,
+  snapshot: function(){ return Storage.snapshot(); },
+  importSnapshot: function(map){ const n = importSnapshot(map); renderApp(); return n; },
+  exportJson: exportJson,
+  pin: PinGate.api()
+};
+
+/* ───────── 시작 ───────── */
+loadUi();
+initState();
+recompute();
+$('#btnDday').addEventListener('click', function(){ ui.tab = 'check'; ui.check.sub = 'bank'; saveUi(); renderApp(); window.scrollTo(0, 0); });
+$('#btnBackup').addEventListener('click', openBackup);
+renderApp();
+syncRefresh();
+PinGate.boot();
+setInterval(tickDday, 1000);
+
+})();
